@@ -5,9 +5,11 @@
 ## 현재 구현 범위
 
 - Python 3.14 프로젝트 설정과 잠금 파일을 사용합니다.
-- 공통 후보 모델은 출처 ID, 원문 URL, 수집 시각, 확인된 사실을 검증합니다.
+- 공통 후보 모델은 출처 ID, 원문 URL, 시간대 포함 수집 시각, JSON-safe facts의 구조를 검사합니다.
+  모델 검증만으로 facts의 사실 여부를 확인하지는 않습니다.
 - 출처 어댑터별 오류를 분리하고 실행별 결과를 JSON 한 줄로 출력합니다.
-- `--dry-run --fixture`는 합성 후보를 검증하지만 Backend에 전송하지 않습니다.
+- `--dry-run --fixture`는 합성 후보를 검증하고 DB·Backend에 쓰지 않습니다.
+- `--save-fixture --fixture`는 합성 게시물 fixture를 로컬 PostgreSQL 시험 테이블에 저장합니다.
 - Backend HTTP 전송 경계는 테스트용 모의 응답으로 검증합니다.
 - 실제 정책·통신사·카드사 출처 어댑터와 Kubernetes CronJob은 아직 연결하지 않았습니다.
 
@@ -36,11 +38,49 @@ uv run pytest
 uv run python -m crawler --dry-run --fixture tests/fixtures/dry-run-candidates.json
 ```
 
-Fixture 실행은 `DRY_RUN_FIXTURE` 출처 코드만 허용하고 Backend 요청을 하지 않습니다.
+Fixture 실행은 `DRY_RUN_FIXTURE` 출처 코드만 허용합니다.
+
+`--dry-run`은 fixture를 검증하고 집계만 출력하며 DB에 쓰지 않습니다.
+
+`--fixture`는 `--dry-run` 또는 `--save-fixture`와 함께 명시해야 합니다.
 
 실행 로그에는 실행 ID, 출처 코드, 건수, 상태, 오류 종류만 기록합니다.
 
-Fixture 경로 없이 실행하면 활성화된 검증 출처가 없다는 이유로 종료 코드 `2`를 반환합니다.
+Fixture 경로 없이 실행하면 활성화된 출처가 없다는 이유로 종료 코드 `2`를 반환합니다.
+
+## 로컬 PostgreSQL fixture 저장
+
+`--save-fixture`는 별도의 합성 게시물 fixture를 `crawler_posting_record`에 저장합니다.
+
+실제 출처를 호출하거나 Backend에 전송하지 않습니다.
+
+fixture의 `facts.posting`에는 `title`, `category`, `summary`, `body`가 필요합니다.
+
+같은 `(source_code, source_item_id)`를 다시 저장하면 해당 행을 갱신하고 `review_status`는 유지합니다.
+
+원천 게시·수정 시각은 시간대가 포함된 값만 저장합니다.
+시간대가 없는 값은 임의 변환하지 않고 저장 전에 실패하며, 값 자체가 없으면 `NULL`로 둡니다.
+
+접속 URL은 환경 변수 `POSTGRES_DATABASE_URL`로 전달합니다.
+
+저장 모드는 loopback IP 주소만 허용하고 hostname·URI host override·다중 host는 거부합니다.
+
+```bash
+export POSTGRES_DATABASE_URL='postgresql://portal_app:<password>@<loopback-ip>:<port>/<database>'
+uv run python -m crawler --save-fixture --fixture tests/fixtures/postgres-postings.json
+```
+
+값은 예시입니다.
+
+실제 DB URL에는 로컬 앱 계정의 비밀번호를 사용하고 저장소·로그에 넣지 않습니다.
+
+`CRAWLER_TEST_DATABASE_URL`을 지정하면 PostgreSQL 통합 테스트가 실제 DB에 두 개의 synthetic fixture 행을 upsert합니다.
+
+이 테스트는 변수를 지정하지 않으면 건너뜁니다.
+
+```bash
+CRAWLER_TEST_DATABASE_URL="$POSTGRES_DATABASE_URL" uv run pytest tests/test_postgres_sink.py
+```
 
 ## 설정
 
@@ -52,6 +92,7 @@ Fixture 경로 없이 실행하면 활성화된 검증 출처가 없다는 이�
 | `BACKEND_AGENT_TOKEN` | 없음 | Agent 전용 Bearer 토큰 |
 | `HTTP_TIMEOUT_SECONDS` | `10` | Backend 요청 timeout 초 단위 |
 | `BACKEND_MAX_BATCH_ITEMS` | `100` | 요청 묶음의 후보 수 상한. Backend 계약 확인 뒤 조정 |
+| `POSTGRES_DATABASE_URL` | 없음 | `--save-fixture`용 로컬 PostgreSQL URL. loopback IP만 허용 |
 
 실제 인증값은 환경 변수 또는 배포 Secret으로만 전달합니다.
 
