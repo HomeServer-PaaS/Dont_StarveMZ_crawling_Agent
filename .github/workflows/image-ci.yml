@@ -1,0 +1,39 @@
+name: Check crawler image
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  crawler-image:
+    name: crawler-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Scan tracked files for secrets
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.24.2 \
+            detect --source=/repo --no-git --redact
+      - uses: astral-sh/setup-uv@v7.1.6
+        with:
+          version: '0.13.10'
+      - uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.14'
+      - name: Check source, tests and image updater
+        run: |
+          uv sync --frozen --all-groups
+          uv run ruff check . scripts
+          uv run ruff format --check . scripts
+          uv run pytest
+          uv run python -B scripts/test_update_gitops_agent_image.py
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
