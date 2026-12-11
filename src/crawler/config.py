@@ -109,5 +109,7 @@ class Settings:
 
     def require_postgres(self) -> str:
         if self.postgres_database_url is None:
-            raise ConfigurationError("POSTGRES_DATABASE_URL is required for fixture persistence")
+            raise ConfigurationError(
+                "POSTGRES_DATABASE_URL is required for local PostgreSQL persistence"
+            )
         return validate_local_postgres_url(self.postgres_database_url.get_secret_value())
