@@ -1,0 +1,18 @@
+[
+  {
+    "sourceCode": "DRY_RUN_FIXTURE",
+    "sourceItemId": "fixture-001",
+    "sourceUrl": "https://example.invalid/fixture/001",
+    "sourcePublishedAt": "2026-01-01",
+    "sourceUpdatedAt": "2026-01-02T00:00:00Z",
+    "collectedAt": "2026-12-11T00:00:00Z",
+    "facts": {
+      "benefitType": "FIXTURE_ONLY",
+      "eligibility": {
+        "minimumAge": 19,
+        "maximumAge": 34
+      },
+      "note": "Synthetic test data; not a real benefit"
+    }
+  }
+]
