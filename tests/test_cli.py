@@ -6,6 +6,28 @@ from pathlib import Path
 import pytest
 
 from crawler.__main__ import main
+from crawler.models import Candidate
+from crawler.sources.korea_policy_news import ARTICLE_URL, SOURCE_CODE
+
+
+def _korea_candidate() -> Candidate:
+    return Candidate.model_validate(
+        {
+            "sourceCode": SOURCE_CODE,
+            "sourceItemId": "148970791",
+            "sourceUrl": ARTICLE_URL,
+            "collectedAt": "2026-12-12T00:00:00Z",
+            "facts": {
+                "policyTargetYear": 2027,
+                "posting": {
+                    "title": "Youth policy plan",
+                    "category": "YOUTH_POLICY_PLAN",
+                    "summary": "A source-attributed summary.",
+                    "body": "A source-attributed planned-policy article.",
+                },
+            },
+        }
+    )
 
 
 def test_fixture_dry_run_prints_counts_without_backend_configuration(capsys) -> None:
@@ -45,7 +67,7 @@ def test_save_fixture_requires_postgres_configuration(monkeypatch, capsys) -> No
     output = json.loads(capsys.readouterr().out)
     assert exit_code == 2
     assert output["status"] == "configuration_error"
-    assert output["error"] == "POSTGRES_DATABASE_URL is required for fixture persistence"
+    assert output["error"] == "POSTGRES_DATABASE_URL is required for local PostgreSQL persistence"
 
 
 def test_save_fixture_rejects_remote_database_url_before_connecting(monkeypatch, capsys) -> None:
@@ -136,3 +158,70 @@ def test_cli_without_verified_sources_fails_closed(capsys) -> None:
     output = json.loads(capsys.readouterr().out)
     assert exit_code == 2
     assert output["status"] == "no_sources"
+
+
+def test_page_source_requires_an_explicit_dry_run_or_local_save() -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--source", "korea-policy-news"])
+
+    assert error.value.code == 2
+
+
+def test_local_save_requires_a_page_source() -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--save-local"])
+
+    assert error.value.code == 2
+
+
+def test_page_source_dry_run_needs_no_database_configuration(monkeypatch, capsys) -> None:
+    candidate = _korea_candidate()
+    monkeypatch.delenv("POSTGRES_DATABASE_URL", raising=False)
+    monkeypatch.delenv("BACKEND_INGEST_URL", raising=False)
+    monkeypatch.delenv("BACKEND_AGENT_TOKEN", raising=False)
+    monkeypatch.setattr("crawler.__main__.KoreaPolicyNewsSource.fetch", lambda _self: [candidate])
+
+    exit_code = main(["--dry-run", "--source", "korea-policy-news"])
+
+    output = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert output["status"] == "succeeded"
+    assert output["candidate_count"] == 1
+    assert output["submitted_count"] == 0
+
+
+def test_page_source_local_save_uses_local_sink(monkeypatch, capsys) -> None:
+    candidate = _korea_candidate()
+    monkeypatch.setenv(
+        "POSTGRES_DATABASE_URL",
+        "postgresql://portal_app:local-password@127.0.0.1/guljima_mz_portal",
+    )
+    monkeypatch.delenv("BACKEND_INGEST_URL", raising=False)
+    monkeypatch.delenv("BACKEND_AGENT_TOKEN", raising=False)
+    monkeypatch.setattr("crawler.__main__.KoreaPolicyNewsSource.fetch", lambda _self: [candidate])
+
+    class FakeSink:
+        def __init__(self, database_url: str) -> None:
+            assert "127.0.0.1" in database_url
+
+        def submit(self, _run_id: str, candidates) -> int:
+            return len(candidates)
+
+    monkeypatch.setattr("crawler.__main__.PostgreSQLCandidateSink", FakeSink)
+
+    exit_code = main(["--save-local", "--source", "korea-policy-news"])
+
+    output = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert output["status"] == "succeeded"
+    assert output["candidate_count"] == 1
+    assert output["submitted_count"] == 1
+
+
+def test_page_source_cannot_be_combined_with_fixture() -> None:
+    fixture = Path(__file__).parent / "fixtures" / "dry-run-candidates.json"
+
+    with pytest.raises(SystemExit) as error:
+        main(["--dry-run", "--fixture", str(fixture), "--source", "korea-policy-news"])
+
+    assert error.value.code == 2
