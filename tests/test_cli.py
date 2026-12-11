@@ -225,3 +225,52 @@ def test_page_source_cannot_be_combined_with_fixture() -> None:
         main(["--dry-run", "--fixture", str(fixture), "--source", "korea-policy-news"])
 
     assert error.value.code == 2
+
+
+def test_every_six_hours_requires_local_save() -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--every-six-hours", "--source", "korea-policy-news", "--dry-run"])
+
+    assert error.value.code == 2
+
+
+def test_scheduled_source_runs_immediately_then_waits_six_hours(monkeypatch, capsys) -> None:
+    candidate = _korea_candidate()
+    fetch_calls = 0
+    sleep_intervals: list[float] = []
+    monkeypatch.setenv(
+        "POSTGRES_DATABASE_URL",
+        "postgresql://portal_app:local-password@127.0.0.1/guljima_mz_portal",
+    )
+    monkeypatch.delenv("BACKEND_INGEST_URL", raising=False)
+    monkeypatch.delenv("BACKEND_AGENT_TOKEN", raising=False)
+
+    def fetch_once(_self):
+        nonlocal fetch_calls
+        fetch_calls += 1
+        return [candidate]
+
+    def stop_after_first_sleep(seconds: float) -> None:
+        sleep_intervals.append(seconds)
+        raise KeyboardInterrupt
+
+    class FakeSink:
+        def __init__(self, _database_url: str) -> None:
+            pass
+
+        def submit(self, _run_id: str, candidates) -> int:
+            return len(candidates)
+
+    monkeypatch.setattr("crawler.__main__.KoreaPolicyNewsSource.fetch", fetch_once)
+    monkeypatch.setattr("crawler.__main__.PostgreSQLCandidateSink", FakeSink)
+    monkeypatch.setattr("crawler.__main__.time.sleep", stop_after_first_sleep)
+
+    exit_code = main(["--save-local", "--source", "korea-policy-news", "--every-six-hours"])
+
+    outputs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert exit_code == 130
+    assert fetch_calls == 1
+    assert sleep_intervals == [6 * 60 * 60]
+    assert len(outputs) == 1
+    assert outputs[0]["status"] == "succeeded"
+    assert outputs[0]["submitted_count"] == 1

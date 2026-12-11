@@ -18,7 +18,8 @@
   현재 신청 가능한 개별 사업 안내가 아닙니다.
 - 온통청년·정부24·부산청년플랫폼 크롤러와 Kubernetes CronJob은 아직 연결하지 않았습니다.
   각 사이트의 자동 수집·복제·재사용 허가가 확인되기 전에는 추가하지 않습니다.
-- 이 경로는 실행마다 기사 한 페이지만 요청하며, API 호출·페이지 이동·예약 실행·자동 재시도를 하지 않습니다.
+- 기본 실행은 기사 한 페이지만 요청하고 API 호출·페이지 이동·자동 재시도를 하지 않습니다.
+  `--every-six-hours`를 명시하면 Agent 프로세스가 실행을 마친 뒤 6시간마다 같은 페이지를 다시 읽습니다.
 
 Backend의 후보 수집 API도 아직 구현되지 않았습니다.
 
@@ -97,16 +98,22 @@ CRAWLER_TEST_DATABASE_URL="$POSTGRES_DATABASE_URL" uv run pytest tests/test_post
 기사는 2027년 정책 계획을 소개하므로, 현재 신청 가능한 개별 사업이라고 표시하지 않습니다.
 기사 게시일은 `facts.sourcePublishedDate`에 날짜만 저장하고 시간대가 없으므로 `source_published_at`은 비워 둡니다.
 
-각 실행은 API 호출 없이 기사 URL 하나만 요청합니다.
-페이지 이동, 다른 링크 수집, 예약 실행, 자동 재시도는 하지 않습니다.
+각 crawl cycle은 API 호출 없이 기사 URL 하나만 요청하고 다른 링크나 미디어는 가져오지 않습니다.
+HTTP 오류 또는 페이지 구조 변경에는 자동 재시도하지 않습니다.
 
 ```bash
 uv run python -m crawler --dry-run --source korea-policy-news
 uv run python -m crawler --save-local --source korea-policy-news
+uv run python -m crawler --save-local --source korea-policy-news --every-six-hours
 ```
 
 `--dry-run`은 결과를 출력만 합니다.
 `--save-local`은 loopback PostgreSQL의 `crawler_posting_record`에 한 건을 upsert합니다.
+
+`--every-six-hours`는 시작 직후 실행하고, 각 run이 끝난 뒤 6시간 기다려 다음 실행을 시작합니다.
+Agent 프로세스가 계속 실행 중이어야 하며, 중지하려면 `Ctrl-C`를 누릅니다.
+프로세스가 중단된 동안 실행은 없고, 다시 시작하면 즉시 한 번 실행한 뒤 6시간 간격을 다시 시작합니다.
+
 기존 fixture 전용 `--dry-run --fixture`와 `--save-fixture --fixture` 동작은 유지합니다.
 
 ## 설정

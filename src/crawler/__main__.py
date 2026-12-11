@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
@@ -13,9 +14,31 @@ from crawler.run import RunSummary, run_sources
 from crawler.sources.fixture import JsonFixtureSource
 from crawler.sources.korea_policy_news import KoreaPolicyNewsSource
 
+_SIX_HOURS_SECONDS = 6 * 60 * 60
+
 
 def _emit(value: object) -> None:
-    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
+def _run_once(sources, *, dry_run: bool, sink=None) -> int:
+    summary = run_sources(
+        sources,
+        run_id=str(uuid4()),
+        dry_run=dry_run,
+        sink=sink,
+    )
+    _emit(asdict(summary))
+    return 0 if summary.status == "succeeded" else 1
+
+
+def _run_every_six_hours(sources, sink) -> int:
+    try:
+        while True:
+            _run_once(sources, dry_run=False, sink=sink)
+            time.sleep(_SIX_HOURS_SECONDS)
+    except KeyboardInterrupt:
+        return 130
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -46,6 +69,11 @@ def _parser() -> argparse.ArgumentParser:
         choices=["korea-policy-news"],
         help="select one approved official HTML page source",
     )
+    parser.add_argument(
+        "--every-six-hours",
+        action="store_true",
+        help="repeat --save-local --source every six hours until interrupted",
+    )
     return parser
 
 
@@ -63,13 +91,20 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--source requires --dry-run or --save-local")
     if args.save_local and args.source is None:
         parser.error("--save-local requires --source")
+    if args.every_six_hours and not args.save_local:
+        parser.error("--every-six-hours requires --save-local --source")
 
     run_id = str(uuid4())
-    settings = Settings.from_env()
     sources = []
+    settings = None
     if args.fixture is not None:
         sources.append(JsonFixtureSource(args.fixture))
     if args.source == "korea-policy-news":
+        try:
+            settings = Settings.from_env()
+        except ConfigurationError as exc:
+            _emit({"run_id": run_id, "status": "configuration_error", "error": str(exc)})
+            return 2
         sources.append(KoreaPolicyNewsSource(timeout_seconds=settings.http_timeout_seconds))
 
     if not sources:
@@ -78,27 +113,23 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.dry_run:
-        summary = run_sources(sources, run_id=run_id, dry_run=True)
-        _emit(asdict(summary))
-        return 0 if summary.status == "succeeded" else 1
+        return _run_once(sources, dry_run=True)
 
     if args.save_fixture or args.save_local:
         try:
+            settings = settings or Settings.from_env()
             database_url = settings.require_postgres()
         except ConfigurationError as exc:
             _emit({"run_id": run_id, "status": "configuration_error", "error": str(exc)})
             return 2
 
-        summary = run_sources(
-            sources,
-            run_id=run_id,
-            dry_run=False,
-            sink=PostgreSQLCandidateSink(database_url),
-        )
-        _emit(asdict(summary))
-        return 0 if summary.status == "succeeded" else 1
+        sink = PostgreSQLCandidateSink(database_url)
+        if args.every_six_hours:
+            return _run_every_six_hours(sources, sink)
+        return _run_once(sources, dry_run=False, sink=sink)
 
     try:
+        settings = settings or Settings.from_env()
         ingest_url, token = settings.require_backend()
     except ConfigurationError as exc:
         _emit({"run_id": run_id, "status": "configuration_error", "error": str(exc)})
