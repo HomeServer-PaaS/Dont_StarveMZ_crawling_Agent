@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import math
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from pydantic import SecretStr
+
+
+class ConfigurationError(ValueError):
+    pass
+
+
+def validate_backend_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        raise ConfigurationError("BACKEND_INGEST_URL must be a valid HTTP(S) URL") from None
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ConfigurationError(
+            "BACKEND_INGEST_URL must be an HTTP(S) URL without credentials, query, or fragment"
+        )
+    return value
+
+
+def _positive_float(environ: Mapping[str, str], name: str, default: str) -> float:
+    try:
+        value = float(environ.get(name, default))
+    except ValueError:
+        raise ConfigurationError(f"{name} must be a positive number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise ConfigurationError(f"{name} must be a positive number")
+    return value
+
+
+def _positive_int(environ: Mapping[str, str], name: str, default: str) -> int:
+    try:
+        value = int(environ.get(name, default))
+    except ValueError:
+        raise ConfigurationError(f"{name} must be a positive integer") from None
+    if value < 1:
+        raise ConfigurationError(f"{name} must be a positive integer")
+    return value
+
+
+@dataclass(frozen=True)
+class Settings:
+    backend_ingest_url: str | None
+    backend_agent_token: SecretStr | None
+    http_timeout_seconds: float
+    backend_max_batch_items: int
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
+        values = os.environ if environ is None else environ
+        raw_token = values.get("BACKEND_AGENT_TOKEN", "").strip()
+        return cls(
+            backend_ingest_url=values.get("BACKEND_INGEST_URL") or None,
+            backend_agent_token=SecretStr(raw_token) if raw_token else None,
+            http_timeout_seconds=_positive_float(values, "HTTP_TIMEOUT_SECONDS", "10"),
+            backend_max_batch_items=_positive_int(values, "BACKEND_MAX_BATCH_ITEMS", "100"),
+        )
+
+    def require_backend(self) -> tuple[str, SecretStr]:
+        if not self.backend_ingest_url or self.backend_agent_token is None:
+            raise ConfigurationError(
+                "BACKEND_INGEST_URL and BACKEND_AGENT_TOKEN are required for submission"
+            )
+        return validate_backend_url(self.backend_ingest_url), self.backend_agent_token
