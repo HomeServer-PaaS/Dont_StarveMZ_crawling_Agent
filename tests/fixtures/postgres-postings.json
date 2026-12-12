@@ -1,0 +1,38 @@
+[
+  {
+    "sourceCode": "DRY_RUN_FIXTURE",
+    "sourceItemId": "fixture-001",
+    "sourceUrl": "https://example.invalid/fixture/001",
+    "sourcePublishedAt": "2026-01-01T00:00:00Z",
+    "sourceUpdatedAt": "2026-01-02T00:00:00Z",
+    "collectedAt": "2026-12-11T00:00:00Z",
+    "facts": {
+      "benefitType": "FIXTURE_ONLY",
+      "eligibility": {
+        "minimumAge": 19,
+        "maximumAge": 34
+      },
+      "posting": {
+        "title": "Synthetic fixture posting 001",
+        "category": "LOCAL_TEST",
+        "summary": "Synthetic summary for the PostgreSQL persistence test.",
+        "body": "Synthetic fixture text only; this is not a real benefit."
+      }
+    }
+  },
+  {
+    "sourceCode": "DRY_RUN_FIXTURE",
+    "sourceItemId": "fixture-002",
+    "sourceUrl": "https://example.invalid/fixture/002",
+    "collectedAt": "2026-12-11T00:00:00Z",
+    "facts": {
+      "benefitType": "FIXTURE_ONLY",
+      "posting": {
+        "title": "Synthetic fixture posting 002",
+        "category": "LOCAL_TEST",
+        "summary": "A second synthetic summary with no source timestamps.",
+        "body": "Synthetic fixture text only; source dates are intentionally absent."
+      }
+    }
+  }
+]

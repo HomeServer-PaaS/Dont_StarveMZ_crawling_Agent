@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from crawler.config import ConfigurationError, Settings
+from crawler.config import ConfigurationError, Settings, validate_local_postgres_url
 
 
 def test_settings_use_bounded_defaults() -> None:
@@ -10,6 +10,56 @@ def test_settings_use_bounded_defaults() -> None:
 
     assert settings.http_timeout_seconds == 10
     assert settings.backend_max_batch_items == 100
+    assert settings.postgres_database_url is None
+
+
+def test_local_postgres_url_accepts_only_loopback_ip_urls() -> None:
+    assert (
+        validate_local_postgres_url(
+            "postgresql://portal_app:local-password@127.0.0.1:5432/guljima_mz_portal"
+        )
+        == "postgresql://portal_app:local-password@127.0.0.1:5432/guljima_mz_portal"
+    )
+    assert (
+        validate_local_postgres_url("postgres://portal_app:local-password@[::1]/test_db")
+        == "postgres://portal_app:local-password@[::1]/test_db"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://portal_app:password@db.example/guljima_mz_portal",
+        "postgresql://portal_app:password@127.0.0.1/guljima_mz_portal?host=db.example",
+        "postgresql://portal_app:password@127.0.0.1/guljima_mz_portal#fragment",
+        "postgresql://portal_app:password@127.0.0.1,::1/guljima_mz_portal",
+        "postgresql://portal_app@127.0.0.1/guljima_mz_portal",
+        "https://portal_app:password@127.0.0.1/guljima_mz_portal",
+        "postgresql://portal_app:password@127.0.0.1:99999/guljima_mz_portal",
+    ],
+)
+def test_local_postgres_url_rejects_remote_and_overridden_hosts(url: str) -> None:
+    with pytest.raises(ConfigurationError):
+        validate_local_postgres_url(url)
+
+
+def test_postgres_database_url_is_secret_in_settings_repr() -> None:
+    settings = Settings.from_env(
+        {
+            "POSTGRES_DATABASE_URL": (
+                "postgresql://portal_app:private-db-password@127.0.0.1:5432/guljima_mz_portal"
+            )
+        }
+    )
+
+    assert "private-db-password" not in repr(settings)
+
+
+def test_postgres_database_url_is_required_only_for_local_persistence() -> None:
+    settings = Settings.from_env({})
+
+    with pytest.raises(ConfigurationError, match="POSTGRES_DATABASE_URL"):
+        settings.require_postgres()
 
 
 def test_backend_credentials_are_required_only_when_submission_is_requested() -> None:

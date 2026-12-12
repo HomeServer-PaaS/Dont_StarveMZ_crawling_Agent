@@ -32,6 +32,33 @@ def validate_backend_url(value: str) -> str:
     return value
 
 
+def validate_local_postgres_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise ConfigurationError(
+            "POSTGRES_DATABASE_URL must be a valid local PostgreSQL URL"
+        ) from None
+
+    if (
+        parsed.scheme not in {"postgres", "postgresql"}
+        or hostname not in {"127.0.0.1", "::1"}
+        or not parsed.username
+        or not parsed.password
+        or not parsed.path.strip("/")
+        or parsed.query
+        or parsed.fragment
+        or "," in parsed.netloc
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        raise ConfigurationError(
+            "POSTGRES_DATABASE_URL must target a loopback PostgreSQL URL without host overrides"
+        )
+    return value
+
+
 def _positive_float(environ: Mapping[str, str], name: str, default: str) -> float:
     try:
         value = float(environ.get(name, default))
@@ -56,6 +83,7 @@ def _positive_int(environ: Mapping[str, str], name: str, default: str) -> int:
 class Settings:
     backend_ingest_url: str | None
     backend_agent_token: SecretStr | None
+    postgres_database_url: SecretStr | None
     http_timeout_seconds: float
     backend_max_batch_items: int
 
@@ -63,9 +91,11 @@ class Settings:
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
         values = os.environ if environ is None else environ
         raw_token = values.get("BACKEND_AGENT_TOKEN", "").strip()
+        raw_database_url = values.get("POSTGRES_DATABASE_URL", "").strip()
         return cls(
             backend_ingest_url=values.get("BACKEND_INGEST_URL") or None,
             backend_agent_token=SecretStr(raw_token) if raw_token else None,
+            postgres_database_url=SecretStr(raw_database_url) if raw_database_url else None,
             http_timeout_seconds=_positive_float(values, "HTTP_TIMEOUT_SECONDS", "10"),
             backend_max_batch_items=_positive_int(values, "BACKEND_MAX_BATCH_ITEMS", "100"),
         )
@@ -76,3 +106,10 @@ class Settings:
                 "BACKEND_INGEST_URL and BACKEND_AGENT_TOKEN are required for submission"
             )
         return validate_backend_url(self.backend_ingest_url), self.backend_agent_token
+
+    def require_postgres(self) -> str:
+        if self.postgres_database_url is None:
+            raise ConfigurationError(
+                "POSTGRES_DATABASE_URL is required for local PostgreSQL persistence"
+            )
+        return validate_local_postgres_url(self.postgres_database_url.get_secret_value())

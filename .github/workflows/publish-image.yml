@@ -1,0 +1,117 @@
+name: Publish crawler image and propose GitOps update
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crawler-main-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-image:
+    name: publish-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      image_digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/setup-buildx-action@v4.4.1
+      - id: meta
+        name: Derive image tag from source commit
+        run: printf 'image_tag=%s\n' "${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ghcr.io/homeserver-paas/dont-starve-mz-crawling-agent:${{ steps.meta.outputs.image_tag }}
+
+  gitops-pr:
+    name: gitops-pr
+    needs: publish-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Check GitOps App configuration
+        env:
+          GITOPS_APP_ID: ${{ vars.GITOPS_APP_ID }}
+          GITOPS_APP_PRIVATE_KEY: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+        run: |
+          test -n "$GITOPS_APP_ID" || { printf '%s\n' 'Set the GITOPS_APP_ID Actions variable.' >&2; exit 1; }
+          test -n "$GITOPS_APP_PRIVATE_KEY" || { printf '%s\n' 'Set the GITOPS_APP_PRIVATE_KEY Actions secret.' >&2; exit 1; }
+      - id: gitops-app
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          owner: HomeServer-PaaS
+          repositories: homeServer-gitOps
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: HomeServer-PaaS/homeServer-gitOps
+          ref: main
+          token: ${{ steps.gitops-app.outputs.token }}
+          path: gitops
+          persist-credentials: false
+      - name: Update existing Agent image reference
+        env:
+          IMAGE_TAG: ${{ needs.publish-image.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ needs.publish-image.outputs.image_digest }}
+        run: |
+          python3 -B scripts/update_gitops_agent_image.py \
+            --overlay gitops/apps/dont-starve-mz \
+            --tag "$IMAGE_TAG" \
+            --digest "$IMAGE_DIGEST"
+      - uses: peter-evans/create-pull-request@v8.1.3
+        with:
+          token: ${{ steps.gitops-app.outputs.token }}
+          path: gitops
+          base: main
+          branch: chore/dont-starve-mz-agent-image-update
+          add-paths: apps/dont-starve-mz/kustomization.yaml
+          commit-message: |
+            chore(deploy): update crawler image to ${{ needs.publish-image.outputs.image_tag }} [deep]
+
+            Updates the Agent image tag and digest; revert this commit to restore the previous identity.
+          title: 'chore(deploy): update crawler image to ${{ needs.publish-image.outputs.image_tag }} [deep]'
+          body: |
+            유형: deep (판정 근거: GitOps main directly tracks the running deployment; review the image tag and digest together.)
+
+            ## 1. Purpose
+            Propose the crawler image published from the Agent repository main branch.
+
+            ## 2. Changes
+            Update only the Agent image newTag and digest in `apps/dont-starve-mz/kustomization.yaml`.
+
+            ## 3. Requested Extra
+            None.
+
+            ## 4. Validation
+            The image push returned a registry digest. GitOps required checks have not yet run at PR creation.
+
+            ## 5. Operating Impact and Recovery
+            This PR targets GitOps main, which Argo CD tracks. A human must review and merge it. Revert the image-reference commit to restore the previous tag and digest; check Argo CD and Pod health after reconciliation.
+
+            ## 6. Related Issues
+            Agent pipeline: https://github.com/HomeServer-PaaS/Dont_StarveMZ_crawling_Agent/issues/9
+
+            🤖 Generated with [Claude Code](https://claude.com/claude-code)
