@@ -32,19 +32,22 @@ def validate_backend_url(value: str) -> str:
     return value
 
 
-def validate_local_postgres_url(value: str) -> str:
+_CLUSTER_POSTGRES_HOST = "postgres.dont-starve-mz.svc.cluster.local"
+
+
+def validate_postgres_url(value: str) -> str:
     try:
         parsed = urlsplit(value)
         hostname = parsed.hostname
         port = parsed.port
     except ValueError:
-        raise ConfigurationError(
-            "POSTGRES_DATABASE_URL must be a valid local PostgreSQL URL"
-        ) from None
+        raise ConfigurationError("POSTGRES_DATABASE_URL must be a valid PostgreSQL URL") from None
 
+    local_host = hostname in {"127.0.0.1", "::1"}
+    cluster_host = hostname == _CLUSTER_POSTGRES_HOST
     if (
         parsed.scheme not in {"postgres", "postgresql"}
-        or hostname not in {"127.0.0.1", "::1"}
+        or not (local_host or cluster_host)
         or not parsed.username
         or not parsed.password
         or not parsed.path.strip("/")
@@ -52,9 +55,10 @@ def validate_local_postgres_url(value: str) -> str:
         or parsed.fragment
         or "," in parsed.netloc
         or (port is not None and not 1 <= port <= 65535)
+        or (cluster_host and port not in {None, 5432})
     ):
         raise ConfigurationError(
-            "POSTGRES_DATABASE_URL must target a loopback PostgreSQL URL without host overrides"
+            "POSTGRES_DATABASE_URL must target loopback or the approved cluster PostgreSQL service"
         )
     return value
 
@@ -109,7 +113,5 @@ class Settings:
 
     def require_postgres(self) -> str:
         if self.postgres_database_url is None:
-            raise ConfigurationError(
-                "POSTGRES_DATABASE_URL is required for local PostgreSQL persistence"
-            )
-        return validate_local_postgres_url(self.postgres_database_url.get_secret_value())
+            raise ConfigurationError("POSTGRES_DATABASE_URL is required for PostgreSQL persistence")
+        return validate_postgres_url(self.postgres_database_url.get_secret_value())
