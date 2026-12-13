@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from crawler.config import ConfigurationError, Settings, validate_local_postgres_url
+from crawler.config import ConfigurationError, Settings, validate_postgres_url
 
 
 def test_settings_use_bounded_defaults() -> None:
@@ -13,23 +13,23 @@ def test_settings_use_bounded_defaults() -> None:
     assert settings.postgres_database_url is None
 
 
-def test_local_postgres_url_accepts_only_loopback_ip_urls() -> None:
-    assert (
-        validate_local_postgres_url(
-            "postgresql://portal_app:local-password@127.0.0.1:5432/guljima_mz_portal"
-        )
-        == "postgresql://portal_app:local-password@127.0.0.1:5432/guljima_mz_portal"
-    )
-    assert (
-        validate_local_postgres_url("postgres://portal_app:local-password@[::1]/test_db")
-        == "postgres://portal_app:local-password@[::1]/test_db"
-    )
+def test_postgres_url_accepts_loopback_and_approved_cluster_service() -> None:
+    urls = [
+        "postgresql://portal_app:local-password@127.0.0.1:5432/guljima_mz_portal",
+        "postgres://portal_app:local-password@[::1]/test_db",
+        "postgresql://crawler_writer:secret@postgres.dont-starve-mz.svc.cluster.local:5432/guljima_mz_portal",
+    ]
+
+    for url in urls:
+        assert validate_postgres_url(url) == url
 
 
 @pytest.mark.parametrize(
     "url",
     [
         "postgresql://portal_app:password@db.example/guljima_mz_portal",
+        "postgresql://portal_app:password@postgres.default.svc.cluster.local/guljima_mz_portal",
+        "postgresql://portal_app:password@postgres.dont-starve-mz.svc.cluster.local:5433/guljima_mz_portal",
         "postgresql://portal_app:password@127.0.0.1/guljima_mz_portal?host=db.example",
         "postgresql://portal_app:password@127.0.0.1/guljima_mz_portal#fragment",
         "postgresql://portal_app:password@127.0.0.1,::1/guljima_mz_portal",
@@ -38,9 +38,9 @@ def test_local_postgres_url_accepts_only_loopback_ip_urls() -> None:
         "postgresql://portal_app:password@127.0.0.1:99999/guljima_mz_portal",
     ],
 )
-def test_local_postgres_url_rejects_remote_and_overridden_hosts(url: str) -> None:
+def test_postgres_url_rejects_unapproved_hosts_and_overrides(url: str) -> None:
     with pytest.raises(ConfigurationError):
-        validate_local_postgres_url(url)
+        validate_postgres_url(url)
 
 
 def test_postgres_database_url_is_secret_in_settings_repr() -> None:
