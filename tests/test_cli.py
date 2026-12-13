@@ -201,7 +201,7 @@ def test_page_source_local_save_uses_local_sink(monkeypatch, capsys) -> None:
     monkeypatch.setattr("crawler.__main__.KoreaPolicyNewsSource.fetch", lambda _self: [candidate])
 
     class FakeSink:
-        def __init__(self, database_url: str) -> None:
+        def __init__(self, database_url: str, *, publish_content: bool = False) -> None:
             assert "127.0.0.1" in database_url
 
         def submit(self, _run_id: str, candidates) -> int:
@@ -255,7 +255,7 @@ def test_scheduled_source_runs_immediately_then_waits_six_hours(monkeypatch, cap
         raise KeyboardInterrupt
 
     class FakeSink:
-        def __init__(self, _database_url: str) -> None:
+        def __init__(self, _database_url: str, *, publish_content: bool = False) -> None:
             pass
 
         def submit(self, _run_id: str, candidates) -> int:
