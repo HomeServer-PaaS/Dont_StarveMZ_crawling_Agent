@@ -4,27 +4,40 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
 from psycopg.rows import dict_row
 
 from crawler.__main__ import main
-from crawler.config import validate_local_postgres_url
+from crawler.config import validate_postgres_url
 
 _TEST_DATABASE_URL = os.environ.get("CRAWLER_TEST_DATABASE_URL", "").strip()
+_CRAWLER_DATABASE_URL = os.environ.get("CRAWLER_TEST_CRAWLER_DATABASE_URL", "").strip()
 _FIXTURE = Path(__file__).parent / "fixtures" / "postgres-postings.json"
 _SOURCE_CODE = "DRY_RUN_FIXTURE"
 _ITEM_IDS = ("fixture-001", "fixture-002")
 
+
+def _validate_local_test_url(database_url: str) -> str:
+    validate_postgres_url(database_url)
+    if urlsplit(database_url).hostname not in {"127.0.0.1", "::1"}:
+        raise ValueError("PostgreSQL integration test URLs must use a loopback IP")
+    return database_url
+
+
 pytestmark = pytest.mark.skipif(
-    not _TEST_DATABASE_URL,
-    reason="set CRAWLER_TEST_DATABASE_URL to an explicitly local PostgreSQL test database",
+    not _TEST_DATABASE_URL or not _CRAWLER_DATABASE_URL,
+    reason=(
+        "set CRAWLER_TEST_DATABASE_URL and CRAWLER_TEST_CRAWLER_DATABASE_URL to "
+        "explicitly local PostgreSQL test databases/roles"
+    ),
 )
 
 
 def _save_fixture(monkeypatch, capsys) -> dict[str, Any]:
-    monkeypatch.setenv("POSTGRES_DATABASE_URL", _TEST_DATABASE_URL)
+    monkeypatch.setenv("POSTGRES_DATABASE_URL", _CRAWLER_DATABASE_URL)
     exit_code = main(["--save-fixture", "--fixture", str(_FIXTURE)])
 
     output = json.loads(capsys.readouterr().out)
@@ -52,8 +65,8 @@ def _load_records() -> list[dict[str, Any]]:
 
 
 def test_cli_persists_and_upserts_local_fixture(monkeypatch, capsys) -> None:
-    database_url = validate_local_postgres_url(_TEST_DATABASE_URL)
-    assert database_url == _TEST_DATABASE_URL
+    _validate_local_test_url(_TEST_DATABASE_URL)
+    _validate_local_test_url(_CRAWLER_DATABASE_URL)
 
     first_run = _save_fixture(monkeypatch, capsys)
     first_records = _load_records()
@@ -72,7 +85,7 @@ def test_cli_persists_and_upserts_local_fixture(monkeypatch, capsys) -> None:
     assert first_by_id["fixture-002"]["source_published_at"] is None
     assert first_by_id["fixture-002"]["source_updated_at"] is None
 
-    with psycopg.connect(database_url) as connection:
+    with psycopg.connect(_TEST_DATABASE_URL) as connection:
         connection.execute(
             """
             UPDATE crawler_posting_record
@@ -93,7 +106,7 @@ def test_cli_persists_and_upserts_local_fixture(monkeypatch, capsys) -> None:
         assert second_run["run_id"] != first_run["run_id"]
         assert second_by_id["fixture-001"]["review_status"] == "APPROVED"
     finally:
-        with psycopg.connect(database_url) as connection:
+        with psycopg.connect(_TEST_DATABASE_URL) as connection:
             connection.execute(
                 """
                 UPDATE crawler_posting_record

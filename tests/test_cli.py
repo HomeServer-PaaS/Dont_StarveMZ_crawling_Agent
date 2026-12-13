@@ -67,7 +67,7 @@ def test_save_fixture_requires_postgres_configuration(monkeypatch, capsys) -> No
     output = json.loads(capsys.readouterr().out)
     assert exit_code == 2
     assert output["status"] == "configuration_error"
-    assert output["error"] == "POSTGRES_DATABASE_URL is required for local PostgreSQL persistence"
+    assert output["error"] == "POSTGRES_DATABASE_URL is required for PostgreSQL persistence"
 
 
 def test_save_fixture_rejects_remote_database_url_before_connecting(monkeypatch, capsys) -> None:

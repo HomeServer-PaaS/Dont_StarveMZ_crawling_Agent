@@ -10,16 +10,18 @@
 - 출처 어댑터별 오류를 분리하고 실행별 결과를 JSON 한 줄로 출력합니다.
 - `--dry-run --fixture`는 합성 후보를 검증하고 DB·Backend에 쓰지 않습니다.
 - `--save-fixture --fixture`는 합성 게시물 fixture를 로컬 PostgreSQL 시험 테이블에 저장합니다.
-- `--save-local --source korea-policy-news`는 대한민국 정책브리핑 기사 한 건을 로컬 PostgreSQL에 저장합니다.
+- `--save-local --source korea-policy-news`는 대한민국 정책브리핑 기사 한 건을 PostgreSQL의 검토 대기 테이블에 저장합니다.
 - Backend HTTP 전송 경계는 테스트용 모의 응답으로 검증합니다.
 - `korea-policy-news`는 기사 텍스트만 읽고 출처와 공공누리 제1유형 표시를 후보에 남깁니다.
   이미지·동영상·첨부 파일은 수집하지 않습니다.
 - 이 MVP는 2027년 정책 계획을 소개하는 기사 한 건만 다룹니다.
   현재 신청 가능한 개별 사업 안내가 아닙니다.
-- 온통청년·정부24·부산청년플랫폼 크롤러와 Kubernetes CronJob은 아직 연결하지 않았습니다.
+- GitOps는 `korea-policy-news` 한 페이지를 6시간마다 실행하는 CronJob을 선언합니다.
+  이 CronJob은 처음 `suspend: true`로 배포하며 운영 DB·전용 역할·외부 Secret·1회 실행을 확인한 뒤에만 활성화합니다.
+- 온통청년·정부24·부산청년플랫폼 크롤러는 연결하지 않습니다.
   각 사이트의 자동 수집·복제·재사용 허가가 확인되기 전에는 추가하지 않습니다.
 - 기본 실행은 기사 한 페이지만 요청하고 API 호출·페이지 이동·자동 재시도를 하지 않습니다.
-  `--every-six-hours`를 명시하면 Agent 프로세스가 실행을 마친 뒤 6시간마다 같은 페이지를 다시 읽습니다.
+  수동 프로세스 모드에서 `--every-six-hours`를 명시하면 실행 종료 후 6시간을 기다립니다. Kubernetes CronJob은 한 번 실행하고 종료하므로 이 옵션을 쓰지 않습니다.
 
 Backend의 후보 수집 API도 아직 구현되지 않았습니다.
 
@@ -67,23 +69,21 @@ fixture의 `facts.posting`에는 `title`, `category`, `summary`, `body`가 필�
 
 접속 URL은 환경 변수 `POSTGRES_DATABASE_URL`로 전달합니다.
 
-저장 모드는 loopback IP 주소만 허용하고 hostname·URI host override·다중 host는 거부합니다.
+저장 모드는 loopback IP와 `postgres.dont-starve-mz.svc.cluster.local`만 허용합니다. 다른 hostname, URI host override, query string, fragment, 여러 host는 거부합니다.
 
 ```bash
-export POSTGRES_DATABASE_URL='postgresql://portal_app:<password>@<loopback-ip>:<port>/<database>'
+export POSTGRES_DATABASE_URL='postgresql://crawler_writer:<url-encoded-password>@127.0.0.1:5432/<local-test-database>'
 uv run python -m crawler --save-fixture --fixture tests/fixtures/postgres-postings.json
 ```
 
-값은 예시입니다.
+값은 로컬 시험용 예시입니다. 실제 DB URL의 역할 비밀번호는 전용 Secret으로만 전달하고 저장소·로그에 넣지 않습니다.
 
-실제 DB URL에는 로컬 앱 계정의 비밀번호를 사용하고 저장소·로그에 넣지 않습니다.
-
-`CRAWLER_TEST_DATABASE_URL`을 지정하면 PostgreSQL 통합 테스트가 실제 DB에 두 개의 synthetic fixture 행을 upsert합니다.
-
-이 테스트는 변수를 지정하지 않으면 건너뜁니다.
+PostgreSQL 통합 테스트는 두 개의 **loopback 전용 테스트 URL**을 사용합니다. `CRAWLER_TEST_DATABASE_URL`은 테스트 DB를 조회하고 검토 상태를 확인하는 권한이 있는 로컬 검증 계정이며, `CRAWLER_TEST_CRAWLER_DATABASE_URL`은 실제 Crawler upsert 권한만 가진 로컬 테스트 역할입니다. 둘 중 하나라도 설정되지 않으면 통합 테스트를 건너뜁니다. 테스트는 운영 DB를 대상으로 하지 않습니다.
 
 ```bash
-CRAWLER_TEST_DATABASE_URL="$POSTGRES_DATABASE_URL" uv run pytest tests/test_postgres_sink.py
+CRAWLER_TEST_DATABASE_URL='postgresql://test_admin:<password>@127.0.0.1:5432/crawler_test' \
+CRAWLER_TEST_CRAWLER_DATABASE_URL='postgresql://crawler_writer:<password>@127.0.0.1:5432/crawler_test' \
+uv run pytest tests/test_postgres_sink.py
 ```
 
 ## 단일 대한민국 정책브리핑 페이지 MVP
@@ -108,7 +108,7 @@ uv run python -m crawler --save-local --source korea-policy-news --every-six-hou
 ```
 
 `--dry-run`은 결과를 출력만 합니다.
-`--save-local`은 loopback PostgreSQL의 `crawler_posting_record`에 한 건을 upsert합니다.
+`--save-local`은 loopback PostgreSQL 또는 승인된 클러스터 PostgreSQL 서비스의 `crawler_posting_record`에 한 건을 upsert합니다.
 
 `--every-six-hours`는 시작 직후 실행하고, 각 run이 끝난 뒤 6시간 기다려 다음 실행을 시작합니다.
 Agent 프로세스가 계속 실행 중이어야 하며, 중지하려면 `Ctrl-C`를 누릅니다.
@@ -126,7 +126,7 @@ Agent 프로세스가 계속 실행 중이어야 하며, 중지하려면 `Ctrl-C
 | `BACKEND_AGENT_TOKEN` | 없음 | Agent 전용 Bearer 토큰 |
 | `HTTP_TIMEOUT_SECONDS` | `10` | Backend·공식 페이지 요청 timeout 초 단위 |
 | `BACKEND_MAX_BATCH_ITEMS` | `100` | 요청 묶음의 후보 수 상한. Backend 계약 확인 뒤 조정 |
-| `POSTGRES_DATABASE_URL` | 없음 | `--save-fixture`·`--save-local`용 로컬 PostgreSQL URL. loopback IP만 허용 |
+| `POSTGRES_DATABASE_URL` | 없음 | `--save-fixture`·`--save-local`용 PostgreSQL URL. loopback IP 또는 승인된 클러스터 Service FQDN만 허용 |
 
 실제 인증값은 환경 변수 또는 배포 Secret으로만 전달합니다.
 
@@ -159,7 +159,7 @@ docker run --rm dont-starvemz-crawling-agent:local --help
 
 컨테이너는 root가 아닌 UID `10001`로 실행합니다.
 
-운영 CronJob의 6시간 간격은 출처와 Backend의 실연동을 검증한 뒤 별도로 배포합니다.
+GitOps CronJob은 UTC 기준 6시간 간격으로 선언되어 있지만 처음에는 suspend 상태입니다. 운영 스키마·권한·Secret을 확인하고 suspend 상태에서 1회 실행이 성공한 뒤에만 스케줄을 활성화합니다. 실행은 Kubernetes Job이 담당하므로 서비스 프로세스를 6시간 동안 유지할 필요가 없습니다.
 
 ## 이미지 CI와 GitOps PR
 
@@ -174,9 +174,9 @@ GitOps `main`은 Argo CD가 추적하므로 이 PR은 자동 병합하지 않습
 이 자동화가 실제로 GitOps PR을 열려면 다음 선행 조건이 필요합니다.
 
 - Agent 저장소의 Actions variable `GITOPS_APP_ID`와 secret `GITOPS_APP_PRIVATE_KEY`에 GitOps 저장소의 Contents·Pull requests 쓰기 권한을 가진 GitHub App 설치 정보를 설정해야 합니다. 현재 설정되지 않았으며 이 저장소에 키를 저장하지 않습니다.
-- GitOps `main`에 `apps/dont-starve-mz/agent.yaml` Deployment와 `kustomization.yaml`의 `resources: - agent.yaml`, `images`의 `ghcr.io/homeserver-paas/dont-starve-mz-crawling-agent` 항목이 먼저 있어야 합니다. Deployment의 컨테이너 이미지는 이 이름을 태그 없이 사용해야 합니다. 현재 GitOps `main`에는 앱 경로 자체가 없고 GitOps `dev`에도 Agent Deployment가 없습니다. 누락 시 자동화는 임의의 Deployment를 생성하지 않고 실패합니다.
-- GitOps의 필수 `head-is-dev` 검사는 현재 `main` 대상 Bot 브랜치 PR을 거부합니다. Agent 이미지 전용 브랜치 `chore/dont-starve-mz-agent-image-update`와 변경 파일을 제한하는 예외가 별도 GitOps PR로 먼저 병합되어야 합니다. 기존 ruleset을 우회하거나 수정하지 않습니다.
-- GHCR 패키지 공개 여부와 Argo CD 동기화·Pod 상태는 별도 확인이 필요합니다. Agent의 로컬 PostgreSQL 저장 모드는 loopback 주소만 허용하므로, 이미지가 게시되더라도 이를 그대로 운영 DB에 연결할 수는 없습니다.
+- GitOps `main`에는 현재 `apps/dont-starve-mz/agent.yaml` Deployment와 이미지 항목이 있습니다. 이 변경은 GitOps `dev`에서 Deployment를 CronJob으로 바꿉니다. 이미지 갱신 도구는 `agent.yaml` Deployment와 `cronjob.yaml` CronJob 중 정확히 하나가 존재하는 overlay만 갱신하고, 필요한 workload가 없으면 실패합니다.
+- GitOps `head-is-dev` 필수 검사는 이미 같은 저장소의 `chore/dont-starve-mz-agent-image-update` Bot 브랜치와 승인 경로 제한을 허용합니다. 이 변경은 검사나 ruleset을 우회하거나 수정하지 않습니다.
+- GHCR 패키지 공개 여부와 Argo CD 동기화·Job 상태는 별도 확인이 필요합니다. PostgreSQL URL 검증기는 loopback 시험 주소와 승인된 `postgres.dont-starve-mz.svc.cluster.local` Service만 허용합니다.
 
 선행 조건이 없으면 이미지 게시와 GitOps PR 단계의 결과가 다를 수 있습니다. 특히 이미지를 게시했더라도 GitOps PR에 실패하면 배포 중인 버전은 바뀌지 않습니다.
 GitOps PR을 병합한 뒤 문제가 생기면 image tag·digest 변경 commit을 revert하고 Argo CD 및 Pod 상태를 확인합니다.

@@ -7,7 +7,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from crawler.config import validate_local_postgres_url
+from crawler.config import validate_postgres_url
 from crawler.models import Candidate
 
 
@@ -15,7 +15,7 @@ class PostgreSQLSubmissionError(RuntimeError):
     completed_count = 0
 
     def __init__(self) -> None:
-        super().__init__("PostgreSQL fixture persistence failed")
+        super().__init__("PostgreSQL candidate persistence failed")
 
 
 class PostingContent(BaseModel):
@@ -53,25 +53,31 @@ INSERT INTO crawler_posting_record (
 ) VALUES (
     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP(6)
 )
-ON CONFLICT (source_code, source_item_id) DO UPDATE SET
-    run_id = EXCLUDED.run_id,
-    title = EXCLUDED.title,
-    category = EXCLUDED.category,
-    summary = EXCLUDED.summary,
-    body = EXCLUDED.body,
-    source_url = EXCLUDED.source_url,
-    facts = EXCLUDED.facts,
-    source_published_at = EXCLUDED.source_published_at,
-    source_updated_at = EXCLUDED.source_updated_at,
-    collected_at = EXCLUDED.collected_at,
-    processed_at = EXCLUDED.processed_at
+ON CONFLICT (source_code, source_item_id) DO NOTHING
+RETURNING post_record_id
+"""
+
+_UPDATE_POSTING = """
+UPDATE crawler_posting_record
+SET run_id = %s,
+    title = %s,
+    category = %s,
+    summary = %s,
+    body = %s,
+    source_url = %s,
+    facts = %s,
+    source_published_at = %s,
+    source_updated_at = %s,
+    collected_at = %s,
+    processed_at = CURRENT_TIMESTAMP(6)
+WHERE source_code = %s AND source_item_id = %s
 RETURNING post_record_id
 """
 
 
 class PostgreSQLCandidateSink:
     def __init__(self, database_url: str) -> None:
-        self._database_url = validate_local_postgres_url(database_url)
+        self._database_url = validate_postgres_url(database_url)
 
     def submit(self, run_id: str, candidates: Sequence[Candidate]) -> int:
         if not run_id.strip():
@@ -83,12 +89,15 @@ class PostgreSQLCandidateSink:
 
         records = [self._to_record(run_id, candidate) for candidate in candidates]
         try:
-            with psycopg.connect(self._database_url) as connection:
+            with psycopg.connect(self._database_url, connect_timeout=5) as connection:
                 with connection.cursor() as cursor:
                     for record in records:
                         cursor.execute(_INSERT_POSTING, record)
                         if cursor.fetchone() is None:
-                            raise PostgreSQLSubmissionError()
+                            update_record = (record[0], *record[3:], record[1], record[2])
+                            cursor.execute(_UPDATE_POSTING, update_record)
+                            if cursor.fetchone() is None:
+                                raise PostgreSQLSubmissionError()
         except psycopg.Error:
             raise PostgreSQLSubmissionError() from None
 

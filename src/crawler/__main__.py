@@ -57,7 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     run_mode.add_argument(
         "--save-local",
         action="store_true",
-        help="persist selected official page sources to local PostgreSQL",
+        help="persist selected official page sources to PostgreSQL",
     )
     parser.add_argument(
         "--fixture",
