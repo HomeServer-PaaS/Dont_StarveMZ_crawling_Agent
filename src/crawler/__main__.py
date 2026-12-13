@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             _emit({"run_id": run_id, "status": "configuration_error", "error": str(exc)})
             return 2
 
-        sink = PostgreSQLCandidateSink(database_url)
+        sink = PostgreSQLCandidateSink(database_url, publish_content=settings.publish_content)
         if args.every_six_hours:
             return _run_every_six_hours(sources, sink)
         return _run_once(sources, dry_run=False, sink=sink)

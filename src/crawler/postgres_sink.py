@@ -75,9 +75,40 @@ RETURNING post_record_id
 """
 
 
+# Test-only direct publication. The content table is narrower than the staging table.
+_CONTENT_TITLE_MAX = 200
+_CONTENT_CATEGORY_MAX = 50
+_CONTENT_SUMMARY_MAX = 500
+_CONTENT_SOURCE_URL_MAX = 500
+
+_INSERT_CONTENT = """
+INSERT INTO content (
+    source_code, source_item_id, title, category, summary, body, source_url,
+    is_published, approved_at, updated_at
+) VALUES (
+    %s, %s, %s, %s, %s, %s, %s, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+)
+ON CONFLICT (source_code, source_item_id) DO NOTHING
+RETURNING content_id
+"""
+
+_UPDATE_CONTENT = """
+UPDATE content
+SET title = %s,
+    category = %s,
+    summary = %s,
+    body = %s,
+    source_url = %s,
+    updated_at = CURRENT_TIMESTAMP
+WHERE source_code = %s AND source_item_id = %s
+RETURNING content_id
+"""
+
+
 class PostgreSQLCandidateSink:
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, *, publish_content: bool = False) -> None:
         self._database_url = validate_postgres_url(database_url)
+        self._publish_content = publish_content
 
     def submit(self, run_id: str, candidates: Sequence[Candidate]) -> int:
         if not run_id.strip():
@@ -98,10 +129,29 @@ class PostgreSQLCandidateSink:
                             cursor.execute(_UPDATE_POSTING, update_record)
                             if cursor.fetchone() is None:
                                 raise PostgreSQLSubmissionError()
+                        if self._publish_content:
+                            self._publish(cursor, record)
         except psycopg.Error:
             raise PostgreSQLSubmissionError() from None
 
         return len(records)
+
+    @staticmethod
+    def _publish(cursor: psycopg.Cursor, record: tuple[object, ...]) -> None:
+        source_code, source_item_id, title, category, summary, body, source_url = record[1:8]
+        source_url = source_url if len(str(source_url)) <= _CONTENT_SOURCE_URL_MAX else None
+        fields = (
+            str(title)[:_CONTENT_TITLE_MAX],
+            str(category)[:_CONTENT_CATEGORY_MAX],
+            str(summary)[:_CONTENT_SUMMARY_MAX],
+            body,
+            source_url,
+        )
+        cursor.execute(_INSERT_CONTENT, (source_code, source_item_id, *fields))
+        if cursor.fetchone() is None:
+            cursor.execute(_UPDATE_CONTENT, (*fields, source_code, source_item_id))
+            if cursor.fetchone() is None:
+                raise PostgreSQLSubmissionError()
 
     @staticmethod
     def _to_record(run_id: str, candidate: Candidate) -> tuple[object, ...]:
