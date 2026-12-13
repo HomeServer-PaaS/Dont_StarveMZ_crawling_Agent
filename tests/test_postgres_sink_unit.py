@@ -61,3 +61,62 @@ def test_postgres_sink_updates_existing_candidate_after_conflict() -> None:
     assert "WHERE source_code = %s AND source_item_id = %s" in update_sql
     assert update_record[0] == insert_record[0]
     assert update_record[-2:] == (insert_record[1], insert_record[2])
+
+
+def _long_candidate() -> Candidate:
+    candidate = _candidate()
+    posting = candidate.facts["posting"]
+    posting["title"] = "t" * 300
+    posting["category"] = "c" * 100
+    posting["summary"] = "s" * 800
+    return candidate
+
+
+def test_postgres_sink_does_not_touch_content_by_default() -> None:
+    cursor = MagicMock()
+    cursor.fetchone.return_value = (1,)
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value = cursor
+
+    with patch("crawler.postgres_sink.psycopg.connect") as connect:
+        connect.return_value.__enter__.return_value = connection
+        PostgreSQLCandidateSink(_DATABASE_URL).submit("test-run", [_candidate()])
+
+    assert all("INTO content" not in call.args[0] for call in cursor.execute.call_args_list)
+
+
+def test_postgres_sink_publishes_truncated_content_when_enabled() -> None:
+    cursor = MagicMock()
+    cursor.fetchone.return_value = (1,)
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value = cursor
+
+    with patch("crawler.postgres_sink.psycopg.connect") as connect:
+        connect.return_value.__enter__.return_value = connection
+        PostgreSQLCandidateSink(_DATABASE_URL, publish_content=True).submit(
+            "test-run", [_long_candidate()]
+        )
+
+    sql, params = cursor.execute.call_args_list[1].args
+    assert "INSERT INTO content" in sql
+    assert "ON CONFLICT (source_code, source_item_id) DO NOTHING" in sql
+    assert params[:2] == ("KOREA_POLICY_NEWS", "test-timeout")
+    assert (len(params[2]), len(params[3]), len(params[4])) == (200, 50, 500)
+
+
+def test_postgres_sink_updates_content_after_conflict() -> None:
+    cursor = MagicMock()
+    cursor.fetchone.side_effect = [(1,), None, (7,)]
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value = cursor
+
+    with patch("crawler.postgres_sink.psycopg.connect") as connect:
+        connect.return_value.__enter__.return_value = connection
+        PostgreSQLCandidateSink(_DATABASE_URL, publish_content=True).submit(
+            "test-run", [_candidate()]
+        )
+
+    update_sql, params = cursor.execute.call_args_list[2].args
+    assert "UPDATE content" in update_sql
+    assert "is_published" not in update_sql
+    assert params[-2:] == ("KOREA_POLICY_NEWS", "test-timeout")

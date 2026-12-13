@@ -90,6 +90,7 @@ class Settings:
     postgres_database_url: SecretStr | None
     http_timeout_seconds: float
     backend_max_batch_items: int
+    publish_content: bool = False
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -102,6 +103,8 @@ class Settings:
             postgres_database_url=SecretStr(raw_database_url) if raw_database_url else None,
             http_timeout_seconds=_positive_float(values, "HTTP_TIMEOUT_SECONDS", "10"),
             backend_max_batch_items=_positive_int(values, "BACKEND_MAX_BATCH_ITEMS", "100"),
+            publish_content=values.get("CRAWLER_PUBLISH_CONTENT", "").strip().lower()
+            in {"1", "true"},
         )
 
     def require_backend(self) -> tuple[str, SecretStr]:

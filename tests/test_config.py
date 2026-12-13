@@ -107,3 +107,9 @@ def test_settings_reject_nonpositive_timeouts_and_batch_sizes() -> None:
         Settings.from_env({"HTTP_TIMEOUT_SECONDS": "0"})
     with pytest.raises(ConfigurationError, match="BACKEND_MAX_BATCH_ITEMS"):
         Settings.from_env({"BACKEND_MAX_BATCH_ITEMS": "-1"})
+
+
+def test_publish_content_is_off_unless_explicitly_enabled() -> None:
+    assert Settings.from_env({}).publish_content is False
+    assert Settings.from_env({"CRAWLER_PUBLISH_CONTENT": "true"}).publish_content is True
+    assert Settings.from_env({"CRAWLER_PUBLISH_CONTENT": "no"}).publish_content is False
