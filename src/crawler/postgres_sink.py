@@ -180,3 +180,38 @@ class PostgreSQLCandidateSink:
             source_updated_at,
             candidate.collected_at,
         )
+
+
+class DirectContentSink:
+    def __init__(self, database_url: str) -> None:
+        self._database_url = validate_postgres_url(database_url)
+
+    def existing_keys(self, source_codes: list[str]) -> set[tuple[str, str]]:
+        if not source_codes:
+            return set()
+        try:
+            with psycopg.connect(self._database_url, connect_timeout=5) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT source_code, source_item_id FROM content "
+                        "WHERE source_code = ANY(%s)",
+                        (list(set(source_codes)),),
+                    )
+                    return set(cursor.fetchall())
+        except psycopg.Error:
+            raise PostgreSQLSubmissionError() from None
+
+    def submit(self, run_id: str, candidates: Sequence[Candidate]) -> int:
+        if not run_id.strip():
+            raise ValueError("run_id must not be blank")
+        if len(candidates) > 3:
+            raise ValueError("At most three new posts can be submitted per run")
+        records = [PostgreSQLCandidateSink._to_record(run_id, item) for item in candidates]
+        try:
+            with psycopg.connect(self._database_url, connect_timeout=5) as connection:
+                with connection.cursor() as cursor:
+                    for record in records:
+                        PostgreSQLCandidateSink._publish(cursor, record)
+        except psycopg.Error:
+            raise PostgreSQLSubmissionError() from None
+        return len(records)
