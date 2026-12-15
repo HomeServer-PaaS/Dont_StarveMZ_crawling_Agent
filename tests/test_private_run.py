@@ -25,7 +25,7 @@ def test_collect_skips_existing_ids_and_stale_items_and_caps_details(monkeypatch
         Listing(
             "BANKSALAD",
             str(i),
-            "청년 지원",
+            "2026 청년버팀목전세대출 조건",
             f"https://www.banksalad.com/articles/{i}",
             updated_at=now,
         )
@@ -35,7 +35,7 @@ def test_collect_skips_existing_ids_and_stale_items_and_caps_details(monkeypatch
         Listing(
             "BANKSALAD",
             "stale",
-            "2024 청년 지원",
+            "2024 청년버팀목전세대출 조건",
             "https://www.banksalad.com/articles/stale",
             updated_at=now,
         )
@@ -45,7 +45,11 @@ def test_collect_skips_existing_ids_and_stale_items_and_caps_details(monkeypatch
 
     def fake_detail(client, item):
         calls.append(item.item_id)
-        return "청년 정책에서 최대 100만원을 지원합니다. " * 5
+        return (
+            "만 19~34세 무주택 청년 세대주가 신청할 수 있어요. "
+            "기본금리는 연 2.2~3.3%입니다. "
+            "대출한도는 보증금의 80%와 1.5억원 중 적은 금액이에요."
+        )
 
     monkeypatch.setattr("crawler.private_run.detail", fake_detail)
     monkeypatch.delenv("LLM_API_KEY", raising=False)

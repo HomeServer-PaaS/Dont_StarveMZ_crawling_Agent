@@ -231,7 +231,10 @@ def detail(client: httpx.Client, listing: Listing) -> str:
             raise ValueError("Banksalad article data is missing")
         raw = "".join(child for child in script.children if isinstance(child, str))
         article = json.loads(raw)["props"]["pageProps"]["article"]
-        if str(article.get("id")) != listing.item_id or article.get("title") != listing.title:
+        if (
+            str(article.get("id")) != listing.item_id
+            or str(article.get("title", "")).strip() != listing.title
+        ):
             raise ValueError("Banksalad article does not match its list item")
         body = article.get("mainContent")
         if not isinstance(body, str) or not body.strip():

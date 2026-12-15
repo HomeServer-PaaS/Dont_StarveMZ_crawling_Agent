@@ -47,7 +47,7 @@ def test_banksalad_extracts_ids_and_matching_article_body() -> None:
             "pageProps": {
                 "article": {
                     "id": 119,
-                    "title": "청년내일저축계좌",
+                    "title": "  청년내일저축계좌",
                     "mainContent": "<p>조건에 따라 최대 100만원을 지원합니다.</p>",
                 }
             }
@@ -117,11 +117,26 @@ def test_gms_falls_back_if_response_contains_unlisted_id(monkeypatch) -> None:
         assert [x.item_id for x in select(items, client)] == ["0", "1", "2"]
 
 
-def test_fact_template_requires_verified_amount_and_relevant_title() -> None:
-    item = Listing("BANKSALAD", "119", "청년내일저축계좌", "https://www.banksalad.com/articles/abc")
+def test_loan_template_requires_target_rate_and_limit() -> None:
+    item = Listing(
+        "BANKSALAD",
+        "293",
+        "2026 청년버팀목전세대출 조건",
+        "https://www.banksalad.com/articles/abc",
+    )
     assert category_of("일반 생활용품 특가") is None
-    assert prepare(item, "자료만 있습니다." * 12) is None
-    candidate = prepare(item, "청년이 월 10만원을 모으면 최대 100만원 지원. " * 4)
+    assert prepare(item, "기본금리는 연 2.2~3.3%입니다. " * 4) is None
+    body = (
+        "만 19~34세 무주택 청년 세대주를 위한 대출입니다. "
+        "기본금리는 연 2.2~3.3%입니다. "
+        "대출한도는 보증금의 80%와 1.5억원 중 적은 금액이에요."
+    )
+    candidate = prepare(item, body)
     assert candidate is not None
     assert candidate.facts["posting"]["category"] == "청년지원"
+    assert candidate.facts["loanLimit"] == {"depositPercent": 80, "maxEokWon": "1.5"}
+    assert "1.5억 원" in candidate.facts["posting"]["summary"]
     assert "출처:" in candidate.facts["posting"]["body"]
+    changed = prepare(item, body.replace("1.5억원", "2억원"))
+    assert changed is not None
+    assert "2억 원" in changed.facts["posting"]["summary"]

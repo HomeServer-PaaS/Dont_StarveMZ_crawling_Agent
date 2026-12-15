@@ -18,8 +18,10 @@ _CATEGORIES = (
     ("청년지원", ("청년", "대학생", "취업지원", "주거지원", "월세지원")),
     ("금융", ("적금", "대출", "이자", "예금", "금융")),
 )
-_EXCLUDE = ("질문", "후기", "[종료]", "마감", "핫딜", "특가", "쿠폰", "최저가")
-_AMOUNT = re.compile(r"(?<!\d)(?:\d{1,3}(?:,\d{3})*|\d+)\s*(?:만\s*원|억\s*원|천\s*원|원|%)(?!\d)")
+_EXCLUDE = ("질문", "후기", "종료", "마감", "핫딜", "특가", "쿠폰", "최저가")
+_TARGET = re.compile(r"만\s*(19)\s*[~〜-]\s*(34)세\s*무주택(?:\s*청년)?\s*세대주")
+_RATE = re.compile(r"기본금리는?\s*연\s*(\d+(?:\.\d+)?)\s*[~〜-]\s*(\d+(?:\.\d+)?)%")
+_LIMIT = re.compile(r"대출한도는\s*보증금의\s*(\d+)%와\s*(\d+(?:\.\d+)?)억\s*원\s*중\s*적은\s*금액")
 
 
 def category_of(title: str) -> str | None:
@@ -110,25 +112,30 @@ def select(items: list[Listing], client: httpx.Client) -> list[Listing]:
 
 
 def prepare(item: Listing, body: str) -> Candidate | None:
-    category = category_of(item.title)
-    if category is None or len(body) < 60:
+    if (
+        item.source_code != "BANKSALAD"
+        or "청년버팀목전세대출" not in item.title.replace(" ", "")
+        or category_of(item.title) is None
+    ):
         return None
-    amounts = list(dict.fromkeys(_AMOUNT.findall(body)))[:3]
-    if not amounts:
+    target, rate, limit = _TARGET.search(body), _RATE.search(body), _LIMIT.search(body)
+    if not all((target, rate, limit)):
         return None
-    name = re.split(r"[:：|!]| 조건| 신청| 총정리| 후기| 혜택", item.title, maxsplit=1)[0]
-    name = name.strip(" -·").removesuffix("에 대해")
-    if not name or len(name) > 140:
-        return None
-    title = f"{name} 혜택 안내"
-    figures = ", ".join(amounts)
+    age_min, age_max = target.groups()
+    rate_min, rate_max = rate.groups()
+    deposit_percent, max_eok = limit.groups()
+    title = "청년 버팀목 전세자금 대출 대상·금리·한도"
     summary = (
-        f"{title} 관련 원문에서 금액·비율 {figures}을 확인했습니다. 적용 조건은 원문을 확인하세요."
+        f"만 {age_min}~{age_max}세 무주택 청년 세대주 대상 전세자금 대출. "
+        f"기본금리 연 {rate_min}~{rate_max}%, "
+        f"한도는 보증금의 {deposit_percent}%와 {max_eok}억 원 중 적은 금액입니다."
     )
     posting = (
-        f"{title}\n\n원문에서 확인된 금액·비율: {figures}\n"
-        "대상, 기간, 신청 조건과 현재 진행 여부는 원문에서 확인하세요.\n"
-        f"출처: {item.url}"
+        f"대상: 만 {age_min}~{age_max}세 무주택 청년 세대주\n"
+        f"혜택: 기본금리 연 {rate_min}~{rate_max}%의 전세자금 대출\n"
+        f"한도: 보증금의 {deposit_percent}%와 {max_eok}억 원 중 적은 금액\n\n"
+        "소득·자산·주택 조건, 우대금리, 현재 신청 가능 여부는 원문과 신청처에서 확인하세요.\n"
+        f"출처: 뱅크샐러드 ({item.url})"
     )
     return Candidate.model_validate(
         {
@@ -137,11 +144,13 @@ def prepare(item: Listing, body: str) -> Candidate | None:
             "sourceUrl": item.url,
             "collectedAt": datetime.now(UTC).isoformat(),
             "facts": {
-                "detectedAmounts": amounts,
+                "targetAge": [int(age_min), int(age_max)],
+                "baseRatePercent": [float(rate_min), float(rate_max)],
+                "loanLimit": {"depositPercent": int(deposit_percent), "maxEokWon": max_eok},
                 "posting": {
                     "title": title,
-                    "category": category,
-                    "summary": summary[:500],
+                    "category": "청년지원",
+                    "summary": summary,
                     "body": posting,
                 },
             },
@@ -168,7 +177,12 @@ def collect(
                 if updated.tzinfo is None or updated < datetime.now(UTC) - timedelta(days=180):
                     continue
             key = (item.source_code, item.item_id)
-            if key not in keys and key not in seen and category_of(item.title):
+            if (
+                key not in keys
+                and key not in seen
+                and "청년버팀목전세대출" in item.title.replace(" ", "")
+                and category_of(item.title)
+            ):
                 items.append(item)
                 seen.add(key)
         chosen = select(items, http)
