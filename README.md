@@ -11,8 +11,8 @@
 - `--dry-run --fixture`는 합성 후보를 검증하고 DB·Backend에 쓰지 않습니다.
 - `--save-fixture --fixture`는 합성 게시물 fixture를 로컬 PostgreSQL 시험 테이블에 저장합니다.
 - `--save-local --source korea-policy-news`는 대한민국 정책브리핑 기사 한 건을 PostgreSQL에 저장합니다.
-- `--dry-run --source private-sites`는 뱅크샐러드와 웰로의 공개 목록에서 새 후보를 찾아 상세 글 최대 3건을 읽되 DB에는 저장하지 않습니다.
-  뽐뿌는 HTTP 403이 확인되어 기본 조회에서 제외합니다. 웰로는 현재 일반 HTTP 응답에서 정책 목록을 찾지 못합니다.
+- `--dry-run --source private-sites`는 뱅크샐러드 공개 목록에서 청년 버팀목 전세자금 대출 관련 후보만 확인하고, 대상·기본금리·대출한도가 모두 추출되는 글을 최대 3건까지 처리합니다.
+  이 모드는 DB에 저장하지 않습니다.
 - Backend HTTP 전송 경계는 테스트용 모의 응답으로 검증합니다.
 - `korea-policy-news`는 기사 텍스트만 읽고 출처와 공공누리 제1유형 표시를 후보에 남깁니다.
   이미지·동영상·첨부 파일은 수집하지 않습니다.

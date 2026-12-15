@@ -14,7 +14,7 @@ def test_private_dry_run_avoids_database(monkeypatch, capsys) -> None:
     assert main(["--dry-run", "--source", "private-sites"]) == 0
     output = json.loads(capsys.readouterr().out)
     assert output["candidate_count"] == 4
-    assert output["submitted_count"] == 2
+    assert output["submitted_count"] == 0
     assert output["dry_run"] is True
 
 

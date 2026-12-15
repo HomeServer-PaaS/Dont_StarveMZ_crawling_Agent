@@ -58,7 +58,7 @@ def _parser() -> argparse.ArgumentParser:
     run_mode.add_argument(
         "--save-local",
         action="store_true",
-        help="persist selected official page sources to PostgreSQL",
+        help="persist selected source data to PostgreSQL",
     )
     parser.add_argument(
         "--fixture",
@@ -68,7 +68,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--source",
         choices=["korea-policy-news", "private-sites"],
-        help="select an official article or the three public benefit sources",
+        help="select the fixed policy article or Banksalad youth-loan articles",
     )
     parser.add_argument(
         "--every-six-hours",
@@ -126,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
                 "run_id": run_id,
                 "status": "succeeded",
                 "candidate_count": candidate_count,
-                "submitted_count": submitted_count,
+                "submitted_count": 0 if args.dry_run else submitted_count,
                 "dry_run": args.dry_run,
             }
         )
