@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from crawler.backend_client import BackendClient
 from crawler.config import ConfigurationError, Settings
-from crawler.postgres_sink import PostgreSQLCandidateSink
+from crawler.postgres_sink import DirectContentSink, PostgreSQLCandidateSink
+from crawler.private_run import collect
 from crawler.run import RunSummary, run_sources
 from crawler.sources.fixture import JsonFixtureSource
 from crawler.sources.korea_policy_news import KoreaPolicyNewsSource
@@ -57,7 +58,7 @@ def _parser() -> argparse.ArgumentParser:
     run_mode.add_argument(
         "--save-local",
         action="store_true",
-        help="persist selected official page sources to PostgreSQL",
+        help="persist selected source data to PostgreSQL",
     )
     parser.add_argument(
         "--fixture",
@@ -66,8 +67,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--source",
-        choices=["korea-policy-news"],
-        help="select one approved official HTML page source",
+        choices=["korea-policy-news", "private-sites"],
+        help="select the fixed policy article or Banksalad youth-loan articles",
     )
     parser.add_argument(
         "--every-six-hours",
@@ -93,8 +94,43 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--save-local requires --source")
     if args.every_six_hours and not args.save_local:
         parser.error("--every-six-hours requires --save-local --source")
+    if args.every_six_hours and args.source == "private-sites":
+        parser.error("private sites run once per CronJob, not in a process loop")
 
     run_id = str(uuid4())
+    if args.source == "private-sites":
+        if args.dry_run:
+
+            class DrySink:
+                def existing_keys(self, _codes):
+                    return set()
+
+                def submit(self, _run_id, candidates):
+                    return len(candidates)
+
+            sink = DrySink()
+        else:
+            try:
+                settings = Settings.from_env()
+                sink = DirectContentSink(settings.require_postgres())
+            except ConfigurationError as exc:
+                _emit({"run_id": run_id, "status": "configuration_error", "error": str(exc)})
+                return 2
+        try:
+            candidate_count, submitted_count = collect(sink)
+        except Exception as exc:
+            _emit({"run_id": run_id, "status": "failed", "error_type": type(exc).__name__})
+            return 1
+        _emit(
+            {
+                "run_id": run_id,
+                "status": "succeeded",
+                "candidate_count": candidate_count,
+                "submitted_count": 0 if args.dry_run else submitted_count,
+                "dry_run": args.dry_run,
+            }
+        )
+        return 0
     sources = []
     settings = None
     if args.fixture is not None:
