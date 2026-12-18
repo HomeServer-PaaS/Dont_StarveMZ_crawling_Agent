@@ -113,3 +113,37 @@ def test_publish_content_is_off_unless_explicitly_enabled() -> None:
     assert Settings.from_env({}).publish_content is False
     assert Settings.from_env({"CRAWLER_PUBLISH_CONTENT": "true"}).publish_content is True
     assert Settings.from_env({"CRAWLER_PUBLISH_CONTENT": "no"}).publish_content is False
+
+
+def test_ai_extraction_and_publishing_are_off_by_default() -> None:
+    settings = Settings.from_env({})
+
+    assert settings.crawler_ai_extraction_enabled is False
+    assert settings.crawler_ai_publish_enabled is False
+
+
+def test_ai_publishing_requires_extraction() -> None:
+    with pytest.raises(ConfigurationError, match="requires CRAWLER_AI_EXTRACTION_ENABLED"):
+        Settings.from_env({"CRAWLER_AI_PUBLISH_ENABLED": "true"})
+
+
+def test_ai_api_key_is_required_only_when_extraction_is_enabled() -> None:
+    settings = Settings.from_env({})
+    assert settings.llm_api_key is None
+
+    enabled = Settings.from_env(
+        {"CRAWLER_AI_EXTRACTION_ENABLED": "true", "LLM_API_KEY": "fixture-key"}
+    )
+    assert enabled.require_ai_api_key() == "fixture-key"
+
+    missing = Settings.from_env({"CRAWLER_AI_EXTRACTION_ENABLED": "true"})
+    with pytest.raises(ConfigurationError, match="LLM_API_KEY"):
+        missing.require_ai_api_key()
+
+
+def test_ai_api_key_is_redacted_from_settings_repr() -> None:
+    settings = Settings.from_env(
+        {"CRAWLER_AI_EXTRACTION_ENABLED": "true", "LLM_API_KEY": "private-fixture-key"}
+    )
+
+    assert "private-fixture-key" not in repr(settings)
