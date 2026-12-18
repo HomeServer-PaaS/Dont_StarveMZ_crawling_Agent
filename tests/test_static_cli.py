@@ -88,3 +88,79 @@ def test_sink_rejects_missing_details_and_large_batches() -> None:
         sink.submit("r1", [_candidate({"schemaVersion": 2})])
     with pytest.raises(ValueError):
         sink.submit("r1", [_candidate()] * 4)
+
+
+def test_registered_source_runs_end_to_end_with_new_posts_only(monkeypatch) -> None:
+    import json
+
+    import httpx
+
+    body = "대상은 만 19세 청년입니다. 월 최대 20만원을 지원합니다."
+    pages = {
+        "/board": '<a href="/article/1">월세 지원</a><a href="/article/2">기존 글</a>',
+        "/article/1": f"<p>{body}</p>",
+    }
+    seen_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "gms.ssafy.io":
+            prompt = json.loads(request.content)["input"]
+            if "article_indices" in prompt:
+                answer = {"article_indices": [0, 1], "next_page_indices": []}
+            else:
+                answer = {
+                    "relevance": "relevant",
+                    "claims": [
+                        {
+                            "field": "benefits",
+                            "value": {"label": "지원금", "value": "월 최대 20만원"},
+                            "evidence": "월 최대 20만원을 지원합니다.",
+                        }
+                    ],
+                }
+            return httpx.Response(200, json={"output_text": json.dumps(answer)})
+        seen_paths.append(request.url.path)
+        return httpx.Response(
+            200, text=pages[request.url.path], headers={"content-type": "text/html"}
+        )
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "crawler.static_run.httpx.Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+    )
+    from crawler.sources.static_board import article_id
+
+    policy = SourcePolicy(
+        start_url="https://benefits.example.org/board",
+        allowed_hosts=("benefits.example.org",),
+        allowed_path_prefixes=("/board", "/article/"),
+    )
+    existing = {("TEST", article_id("https://benefits.example.org/article/2", policy))}
+    saved: list[Candidate] = []
+
+    class FakeSink:
+        def __init__(self, _url):
+            pass
+
+        def existing_keys(self, _codes):
+            return existing
+
+        def submit(self, _run_id, candidates):
+            saved.extend(candidates)
+            return len(candidates)
+
+    monkeypatch.setattr("crawler.static_run.DetailsContentSink", FakeSink)
+    settings = _settings(
+        CRAWLER_AI_EXTRACTION_ENABLED="true",
+        CRAWLER_AI_PUBLISH_ENABLED="true",
+        LLM_API_KEY="k",
+        POSTGRES_DATABASE_URL=_URL,
+    )
+    code, payload = run_static_mode(
+        settings, [RegisteredSource("TEST", policy, terms_confirmed=True)], {"TEST": "청년지원"}
+    )
+    assert code == 0 and payload["status"] == "succeeded"
+    assert [c.source_url.path for c in saved] == ["/article/1"]
+    assert "/article/2" not in seen_paths
+    assert saved[0].facts["details"]["benefits"][0]["value"] == "월 최대 20만원"
