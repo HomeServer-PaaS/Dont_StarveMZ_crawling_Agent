@@ -48,6 +48,9 @@ class SourcePolicy:
     allowed_path_prefixes: tuple[str, ...]
     max_links: int = 100
     max_text_chars: int = 20_000
+    max_pages: int = 3
+    max_depth: int = 2
+    max_articles: int = 3
 
     def __post_init__(self) -> None:
         if not self.allowed_hosts or not self.allowed_path_prefixes:
@@ -59,7 +62,13 @@ class SourcePolicy:
             for path in self.allowed_path_prefixes
         ):
             raise ValueError("Allowed paths must be absolute path prefixes")
-        if not 1 <= self.max_links <= 1_000 or not 1 <= self.max_text_chars <= 100_000:
+        if (
+            not 1 <= self.max_links <= 1_000
+            or not 1 <= self.max_text_chars <= 100_000
+            or not 1 <= self.max_pages <= 20
+            or not 0 <= self.max_depth <= 5
+            or not 1 <= self.max_articles <= 100
+        ):
             raise ValueError("Page bounds are out of range")
         if canonical_url(self.start_url, self) is None:
             raise ValueError("Start URL is outside the allowed source")

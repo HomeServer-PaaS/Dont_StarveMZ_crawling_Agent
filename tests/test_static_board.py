@@ -100,6 +100,18 @@ def test_page_policy_and_bounds_are_enforced(policy: SourcePolicy) -> None:
             "https://benefits.example.org/board", ("benefits.example.org",), ("/article/",)
         )
     with pytest.raises(ValueError):
+        SourcePolicy(
+            policy.start_url, policy.allowed_hosts, policy.allowed_path_prefixes, max_pages=0
+        )
+    with pytest.raises(ValueError):
+        SourcePolicy(
+            policy.start_url, policy.allowed_hosts, policy.allowed_path_prefixes, max_depth=6
+        )
+    with pytest.raises(ValueError):
+        SourcePolicy(
+            policy.start_url, policy.allowed_hosts, policy.allowed_path_prefixes, max_articles=0
+        )
+    with pytest.raises(ValueError):
         parse_board("<p>hello</p>", "https://evil.org/board", policy)
     with pytest.raises(ValueError):
         parse_board("x" * 200_001, policy.start_url, policy)
