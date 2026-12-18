@@ -215,7 +215,7 @@ def discover(client: httpx.Client, codes: tuple[str, ...] = ("BANKSALAD",)) -> l
     return items
 
 
-def detail(client: httpx.Client, listing: Listing) -> str:
+def detail(client: httpx.Client, listing: Listing, *, allow_title_change: bool = False) -> str:
     hosts = {
         "BANKSALAD": ("www.banksalad.com", "/articles/"),
         "WELFAREHELLO": ("www.welfarehello.com", "/policy/"),
@@ -231,9 +231,8 @@ def detail(client: httpx.Client, listing: Listing) -> str:
             raise ValueError("Banksalad article data is missing")
         raw = "".join(child for child in script.children if isinstance(child, str))
         article = json.loads(raw)["props"]["pageProps"]["article"]
-        if (
-            str(article.get("id")) != listing.item_id
-            or str(article.get("title", "")).strip() != listing.title
+        if str(article.get("id")) != listing.item_id or (
+            not allow_title_change and str(article.get("title", "")).strip() != listing.title
         ):
             raise ValueError("Banksalad article does not match its list item")
         body = article.get("mainContent")
