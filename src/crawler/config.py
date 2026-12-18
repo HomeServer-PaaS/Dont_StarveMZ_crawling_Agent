@@ -83,6 +83,15 @@ def _positive_int(environ: Mapping[str, str], name: str, default: str) -> int:
     return value
 
 
+def _feature_flag(environ: Mapping[str, str], name: str) -> bool:
+    value = environ.get(name, "false").strip().casefold()
+    if value in {"1", "true"}:
+        return True
+    if value in {"", "0", "false"}:
+        return False
+    raise ConfigurationError(f"{name} must be true or false")
+
+
 @dataclass(frozen=True)
 class Settings:
     backend_ingest_url: str | None
@@ -91,12 +100,22 @@ class Settings:
     http_timeout_seconds: float
     backend_max_batch_items: int
     publish_content: bool = False
+    llm_api_key: SecretStr | None = None
+    crawler_ai_extraction_enabled: bool = False
+    crawler_ai_publish_enabled: bool = False
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
         values = os.environ if environ is None else environ
         raw_token = values.get("BACKEND_AGENT_TOKEN", "").strip()
         raw_database_url = values.get("POSTGRES_DATABASE_URL", "").strip()
+        raw_llm_api_key = values.get("LLM_API_KEY", "").strip()
+        ai_extraction_enabled = _feature_flag(values, "CRAWLER_AI_EXTRACTION_ENABLED")
+        ai_publish_enabled = _feature_flag(values, "CRAWLER_AI_PUBLISH_ENABLED")
+        if ai_publish_enabled and not ai_extraction_enabled:
+            raise ConfigurationError(
+                "CRAWLER_AI_PUBLISH_ENABLED requires CRAWLER_AI_EXTRACTION_ENABLED"
+            )
         return cls(
             backend_ingest_url=values.get("BACKEND_INGEST_URL") or None,
             backend_agent_token=SecretStr(raw_token) if raw_token else None,
@@ -105,6 +124,9 @@ class Settings:
             backend_max_batch_items=_positive_int(values, "BACKEND_MAX_BATCH_ITEMS", "100"),
             publish_content=values.get("CRAWLER_PUBLISH_CONTENT", "").strip().lower()
             in {"1", "true"},
+            llm_api_key=SecretStr(raw_llm_api_key) if raw_llm_api_key else None,
+            crawler_ai_extraction_enabled=ai_extraction_enabled,
+            crawler_ai_publish_enabled=ai_publish_enabled,
         )
 
     def require_backend(self) -> tuple[str, SecretStr]:
@@ -118,3 +140,10 @@ class Settings:
         if self.postgres_database_url is None:
             raise ConfigurationError("POSTGRES_DATABASE_URL is required for PostgreSQL persistence")
         return validate_postgres_url(self.postgres_database_url.get_secret_value())
+
+    def require_ai_api_key(self) -> str:
+        if not self.crawler_ai_extraction_enabled:
+            raise ConfigurationError("CRAWLER_AI_EXTRACTION_ENABLED must be true for AI extraction")
+        if self.llm_api_key is None:
+            raise ConfigurationError("LLM_API_KEY is required for AI extraction")
+        return self.llm_api_key.get_secret_value()

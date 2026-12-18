@@ -7,13 +7,18 @@ from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
+
+from crawler.ai_run import run_ai_enrichment
 from crawler.backend_client import BackendClient
 from crawler.config import ConfigurationError, Settings
+from crawler.enrichment_store import PostgreSQLEnrichmentStore
 from crawler.postgres_sink import DirectContentSink, PostgreSQLCandidateSink
 from crawler.private_run import collect
 from crawler.run import RunSummary, run_sources
 from crawler.sources.fixture import JsonFixtureSource
 from crawler.sources.korea_policy_news import KoreaPolicyNewsSource
+from crawler.sources.private_sites import SourceAccessError
 
 _SIX_HOURS_SECONDS = 6 * 60 * 60
 
@@ -60,6 +65,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="persist selected source data to PostgreSQL",
     )
+    run_mode.add_argument(
+        "--ai-enrich",
+        action="store_true",
+        help="run the opt-in AI enrichment pipeline for private sites",
+    )
     parser.add_argument(
         "--fixture",
         type=Path,
@@ -88,8 +98,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--fixture requires --dry-run or --save-fixture")
     if args.save_fixture and args.fixture is None:
         parser.error("--save-fixture requires --fixture")
-    if args.source is not None and not (args.dry_run or args.save_local):
-        parser.error("--source requires --dry-run or --save-local")
+    if args.source is not None and not (args.dry_run or args.save_local or args.ai_enrich):
+        parser.error("--source requires a run mode")
+    if args.ai_enrich and args.source != "private-sites":
+        parser.error("--ai-enrich requires --source private-sites")
     if args.save_local and args.source is None:
         parser.error("--save-local requires --source")
     if args.every_six_hours and not args.save_local:
@@ -98,6 +110,59 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("private sites run once per CronJob, not in a process loop")
 
     run_id = str(uuid4())
+    if args.ai_enrich:
+        try:
+            settings = Settings.from_env()
+            if not settings.crawler_ai_extraction_enabled:
+                _emit(
+                    {
+                        "run_id": run_id,
+                        "status": "configuration_error",
+                        "error": "CRAWLER_AI_EXTRACTION_ENABLED must be true",
+                    }
+                )
+                return 2
+            api_key = settings.require_ai_api_key()
+            database_url = settings.require_postgres()
+            store = PostgreSQLEnrichmentStore(database_url)
+            store.ensure_ready()
+        except ConfigurationError as exc:
+            _emit({"run_id": run_id, "status": "configuration_error", "error": str(exc)})
+            return 2
+        try:
+            with httpx.Client(
+                timeout=settings.http_timeout_seconds,
+                follow_redirects=False,
+                headers={"User-Agent": "DontStarveMZ-Crawling-Agent/0.1", "Accept": "text/html"},
+            ) as client:
+                result = run_ai_enrichment(
+                    store,
+                    client,
+                    api_key,
+                    publish_enabled=settings.crawler_ai_publish_enabled,
+                )
+        except SourceAccessError as exc:
+            _emit(
+                {
+                    "run_id": run_id,
+                    "status": "source_stopped",
+                    "source_status": exc.status,
+                }
+            )
+            return 1
+        except Exception as exc:
+            _emit({"run_id": run_id, "status": "failed", "error_type": type(exc).__name__})
+            return 1
+        _emit(
+            {
+                "run_id": run_id,
+                "status": "succeeded",
+                "publish_enabled": settings.crawler_ai_publish_enabled,
+                **result,
+            }
+        )
+        return 0
+
     if args.source == "private-sites":
         if args.dry_run:
 
