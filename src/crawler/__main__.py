@@ -19,6 +19,7 @@ from crawler.run import RunSummary, run_sources
 from crawler.sources.fixture import JsonFixtureSource
 from crawler.sources.korea_policy_news import KoreaPolicyNewsSource
 from crawler.sources.private_sites import SourceAccessError
+from crawler.static_run import run_static_mode
 
 _SIX_HOURS_SECONDS = 6 * 60 * 60
 
@@ -70,6 +71,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run the opt-in AI enrichment pipeline for private sites",
     )
+    run_mode.add_argument(
+        "--static-sources",
+        action="store_true",
+        help="run registered static boards once (needs AI extraction and publish flags)",
+    )
     parser.add_argument(
         "--fixture",
         type=Path,
@@ -109,7 +115,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.every_six_hours and args.source == "private-sites":
         parser.error("private sites run once per CronJob, not in a process loop")
 
+    if args.static_sources and (args.source is not None or args.fixture is not None):
+        parser.error("--static-sources cannot be combined with --source or --fixture")
+
     run_id = str(uuid4())
+    if args.static_sources:
+        try:
+            code, payload = run_static_mode(Settings.from_env())
+        except ConfigurationError as exc:
+            _emit({"run_id": run_id, "status": "configuration_error", "error": str(exc)})
+            return 2
+        except Exception as exc:
+            _emit({"run_id": run_id, "status": "failed", "error_type": type(exc).__name__})
+            return 1
+        _emit(payload)
+        return code
+
     if args.ai_enrich:
         try:
             settings = Settings.from_env()
