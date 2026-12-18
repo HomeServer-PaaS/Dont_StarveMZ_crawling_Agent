@@ -178,20 +178,31 @@ docker run --rm dont-starvemz-crawling-agent:local --help
 
 ## 이미지 CI와 GitOps PR
 
-`dev`에서 `main`으로 향하는 PR은 `image-ci.yml`에서 Ruff, pytest, 이미지 갱신 스크립트 테스트와 Docker 이미지 빌드를 실행합니다.
-이미지는 PR에서 게시하지 않으며 GitOps 자격 증명도 PR 워크플로에 전달하지 않습니다.
-현재 Agent 저장소에는 필수 check를 강제하는 branch protection이 없으므로 검사 결과를 사람이 확인해야 합니다.
+`dev`에서 `main`으로 향하는 Agent 코드 PR은 `image-ci.yml`에서 Gitleaks, Ruff, pytest, 이미지 갱신 스크립트 테스트와 Docker 빌드를 실행합니다.
+이미지는 PR에서 게시하지 않으며 GitOps App 자격 증명도 PR workflow에 전달하지 않습니다.
+Agent 저장소에는 이 CI 결과를 필수 check로 요구하는 ruleset이 없습니다.
+따라서 Agent 코드 PR을 `main`에 병합할 때는 검사 결과를 사람이 확인해야 합니다.
 
-`main` push 후 `publish-image.yml`이 `ghcr.io/homeserver-paas/dont-starve-mz-crawling-agent:<source SHA 앞 7자리>` 이미지를 게시하고 digest를 받습니다.
-이미지 게시가 끝난 뒤 GitOps `main`의 `apps/dont-starve-mz/kustomization.yaml`에 Agent 이미지의 `newTag`와 `digest`만 갱신하는 PR을 시도합니다.
-GitOps `main`은 Argo CD가 추적하므로 이 PR은 자동 병합하지 않습니다.
+Agent `main`에 push되면 `publish-image.yml`이 GHCR에 SHA tag 이미지를 게시하고 digest를 받습니다.
+이미지 게시 뒤 GitOps `main`의 `apps/dont-starve-mz/kustomization.yaml`에서 crawler image의 `newTag`와 `digest`만 바꾸는 Bot PR을 생성하거나 갱신합니다.
+GitOps `dev`를 거쳐 `main`으로 수작업 승격하지 않습니다.
 
-이 자동화가 실제로 GitOps PR을 열려면 다음 선행 조건이 필요합니다.
+GitOps `main`의 `apps/dont-starve-mz/cronjob.yaml`에는 `crawler-agent` CronJob이 있습니다.
+`kustomization.yaml`은 이 manifest와 crawler image 항목을 사용합니다.
+이미지 갱신 스크립트는 정확히 하나의 Deployment 또는 CronJob manifest를 지원하고, workflow는 `kustomization.yaml`만 PR에 담습니다.
 
-- Agent 저장소의 Actions variable `GITOPS_APP_ID`와 secret `GITOPS_APP_PRIVATE_KEY`에 GitOps 저장소의 Contents·Pull requests 쓰기 권한을 가진 GitHub App 설치 정보를 설정해야 합니다. 현재 설정되지 않았으며 이 저장소에 키를 저장하지 않습니다.
-- GitOps `main`에는 현재 `apps/dont-starve-mz/agent.yaml` Deployment와 이미지 항목이 있습니다. 이 변경은 GitOps `dev`에서 Deployment를 CronJob으로 바꿉니다. 이미지 갱신 도구는 `agent.yaml` Deployment와 `cronjob.yaml` CronJob 중 정확히 하나가 존재하는 overlay만 갱신하고, 필요한 workload가 없으면 실패합니다.
-- GitOps `head-is-dev` 필수 검사는 이미 같은 저장소의 `chore/dont-starve-mz-agent-image-update` Bot 브랜치와 승인 경로 제한을 허용합니다. 이 변경은 검사나 ruleset을 우회하거나 수정하지 않습니다.
-- GHCR 패키지 공개 여부와 Argo CD 동기화·Job 상태는 별도 확인이 필요합니다. PostgreSQL URL 검증기는 loopback 시험 주소와 승인된 `postgres.dont-starve-mz.svc.cluster.local` Service만 허용합니다.
+Agent 이미지 PR은 `chore/dont-starve-mz-agent-image-update` Bot 브랜치를 사용하고 제목에 `[auto]`를 표시합니다.
+workflow는 PR 생성·갱신 직후 `gh pr merge --auto --merge`를 요청합니다.
+workflow는 GitOps `allow_auto_merge` 설정과 PR의 base·head·title·변경 파일 범위를 확인한 뒤 auto-merge를 요청합니다.
+GitHub는 `main` ruleset의 `head-is-dev`, `syntax`, `secrets`가 모두 통과한 뒤 일반 merge commit으로 병합합니다.
+PR 대상·브랜치·변경 파일이 예상과 다르면 workflow는 auto-merge를 요청하지 않습니다.
+필수 check가 실패하면 GitHub가 병합하지 않고 PR은 열린 상태로 남습니다.
+이 동작은 이 변경이 Agent `main`에 반영된 뒤부터 적용됩니다.
 
-선행 조건이 없으면 이미지 게시와 GitOps PR 단계의 결과가 다를 수 있습니다. 특히 이미지를 게시했더라도 GitOps PR에 실패하면 배포 중인 버전은 바뀌지 않습니다.
-GitOps PR을 병합한 뒤 문제가 생기면 image tag·digest 변경 commit을 revert하고 Argo CD 및 Pod 상태를 확인합니다.
+자동 병합은 크롤링 Agent 이미지 PR에만 적용합니다.
+다른 이미지 PR과 Agent 코드 PR의 병합 방식, GitOps ruleset·Secret은 바꾸지 않습니다.
+GitOps image PR 생성에는 `homeServer-gitOps`만 접근 가능한 GitHub App token을 사용합니다.
+App 자격 증명은 Agent 저장소 Actions variable·secret으로 전달하며 값은 저장소에 넣지 않습니다.
+
+문제가 생기면 GitOps 이미지 참조 merge commit을 revert해 이전 tag·digest를 복구하고 Argo CD와 CronJob Job 상태를 확인합니다.
+이미지를 게시했지만 GitOps PR 검증에 실패한 경우에는 GitOps `main`은 바뀌지 않습니다.
