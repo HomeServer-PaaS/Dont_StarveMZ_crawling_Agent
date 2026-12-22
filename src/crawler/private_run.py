@@ -112,11 +112,7 @@ def select(items: list[Listing], client: httpx.Client) -> list[Listing]:
 
 
 def prepare(item: Listing, body: str) -> Candidate | None:
-    if (
-        item.source_code != "BANKSALAD"
-        or "청년버팀목전세대출" not in item.title.replace(" ", "")
-        or category_of(item.title) is None
-    ):
+    if item.source_code != "BANKSALAD" or category_of(item.title) is None:
         return None
     target, rate, limit = _TARGET.search(body), _RATE.search(body), _LIMIT.search(body)
     if not all((target, rate, limit)):
@@ -177,12 +173,7 @@ def collect(
                 if updated.tzinfo is None or updated < datetime.now(UTC) - timedelta(days=180):
                     continue
             key = (item.source_code, item.item_id)
-            if (
-                key not in keys
-                and key not in seen
-                and "청년버팀목전세대출" in item.title.replace(" ", "")
-                and category_of(item.title)
-            ):
+            if key not in keys and key not in seen and category_of(item.title):
                 items.append(item)
                 seen.add(key)
         chosen = select(items, http)

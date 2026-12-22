@@ -25,7 +25,7 @@ def test_collect_skips_existing_ids_and_stale_items_and_caps_details(monkeypatch
         Listing(
             "BANKSALAD",
             str(i),
-            "2026 청년버팀목전세대출 조건",
+            "2026 청년 전세자금 지원 조건",
             f"https://www.banksalad.com/articles/{i}",
             updated_at=now,
         )

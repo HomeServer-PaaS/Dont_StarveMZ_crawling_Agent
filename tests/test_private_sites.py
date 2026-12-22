@@ -121,7 +121,7 @@ def test_loan_template_requires_target_rate_and_limit() -> None:
     item = Listing(
         "BANKSALAD",
         "293",
-        "2026 청년버팀목전세대출 조건",
+        "2026 청년 주거자금 지원 조건",
         "https://www.banksalad.com/articles/abc",
     )
     assert category_of("일반 생활용품 특가") is None
